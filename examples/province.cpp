@@ -40,11 +40,12 @@ void OutputCallback(const char *message)
 
 void PrtCallback(const char *message) { std::cout << message << std::flush; }
 
-// Helper to setup vectors from ranges. No checking.
-template<class T> void SetupVector(T *arr, T low, T high, int size)
+// Helper to setup vectors from ranges. No checking. The bounds are double, not T, so
+// that double literals still work when bhc::real is float (BHC_USE_FLOATS).
+template<class T> void SetupVector(T *arr, double low, double high, int size)
 {
     for(int i = 0; i < size; ++i) {
-        arr[i] = low + double(i) / double(size - 1) * (high - low);
+        arr[i] = T(low + double(i) / double(size - 1) * (high - low));
     }
 }
 
