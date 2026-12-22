@@ -11,6 +11,15 @@ on:
   pull_request:
     branches: [ main ]
 
+# 同じブランチ / PR に新しい push があれば、古いコミットの実行を止める。
+# main とタグ (Release 添付) は run_id で実行ごとに別グループにし、止めない。
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{
+    (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 jobs:
   build-cpu:
     runs-on: ubuntu-latest
@@ -69,6 +78,48 @@ jobs:
           name: smoke-logs
           path: /tmp/smoke/*.prt
           if-no-files-found: ignore
+
+  # 既定以外の使い方のビルド確認: 単精度 (BHC_USE_FLOATS) と、別の CMake
+  # プロジェクトからの add_subdirectory。時間短縮のため SSP / ビーム種別は絞る。
+  build-options:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: floats
+            source: .
+            flags: -DBHC_USE_FLOATS=ON
+          - name: subproject
+            source: test/subproject
+            flags: ""
+    name: build-options (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure
+        run: >
+          cmake -S ${{ matrix.source }} -B build -DBHC_ENABLE_CUDA=OFF ${{ matrix.flags }}
+          -DBHC_INFL_ENABLE_CERVENY_RAYCEN=OFF -DBHC_INFL_ENABLE_CERVENY_CART=OFF
+          -DBHC_INFL_ENABLE_GEOM_RAYCEN=OFF -DBHC_INFL_ENABLE_SGB=OFF
+          -DBHC_SSP_ENABLE_N2LINEAR=OFF -DBHC_SSP_ENABLE_CUBIC=OFF
+          -DBHC_SSP_ENABLE_PCHIP=OFF -DBHC_SSP_ENABLE_QUAD=OFF
+          -DBHC_SSP_ENABLE_HEXAHEDRAL=OFF -DBHC_SSP_ENABLE_ANALYTIC=OFF
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Smoke test — DickinsB (TL run)
+        run: |
+          mkdir -p /tmp/smoke && cp test/in/DickinsB.env test/in/DickinsB.bty /tmp/smoke/
+          cd /tmp/smoke
+          "$GITHUB_WORKSPACE/bin/bellhopcxx" DickinsB
+          test -s DickinsB.shd
 
   # macOS (Apple Silicon)。依存は C++17 + Threads のみ (OpenMP 不使用)。
   build-macos:
