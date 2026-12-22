@@ -55,6 +55,14 @@ if [[ $2 == *.txt ]]; then
     exit 1
 fi
 
+if [[ ! -f $2.txt ]]; then
+    echo "Tests list $2.txt does not exist"
+    if [[ $2 == gen* ]]; then
+        echo "The gen_* lists are not checked in; create them with: python3 gen_tests.py"
+    fi
+    exit 1
+fi
+
 ignore=0
 if [[ $3 == "ignore" || $4 == "ignore" ]]; then
     ignore=1
@@ -215,14 +223,21 @@ run_test () {
     fi
 }
 
+numtests=0
 while read -u 10 line || [[ -n $line ]]; do
     if [[ $line == //* ]]; then
         continue
     fi
     run_test $line
+    numtests=$((numtests + 1))
 done 10<$2.txt
+
+if [[ $numtests == 0 ]]; then
+    echo "No tests listed in $2.txt, nothing was run"
+    exit 0
+fi
 
 echo ""
 echo "============================="
-echo "All tests $finalmsg successfully"
+echo "All $numtests tests $finalmsg successfully"
 echo "============================="
