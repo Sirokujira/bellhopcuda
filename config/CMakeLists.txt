@@ -16,12 +16,40 @@
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
 # Ensure the clang-format git hook is installed.
+# .git is a directory in a plain clone, but in a git worktree or submodule it is a
+# file pointing at the real repository, and in a source archive it is absent. Leave
+# hooks_dir empty, and so skip the hook, when there is no repository to put it in.
+set(hooks_dir "")
+if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.git")
+    set(hooks_dir "${PROJECT_SOURCE_DIR}/.git/hooks")
+elseif(EXISTS "${PROJECT_SOURCE_DIR}/.git")
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        # The common dir, not the per-worktree one: git reads hooks only from there.
+        execute_process(
+            COMMAND "${GIT_EXECUTABLE}" rev-parse --git-common-dir
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            RESULT_VARIABLE git_dir_result
+            OUTPUT_VARIABLE git_common_dir
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(git_dir_result EQUAL 0)
+            get_filename_component(git_common_dir "${git_common_dir}" ABSOLUTE
+                BASE_DIR "${PROJECT_SOURCE_DIR}")
+            set(hooks_dir "${git_common_dir}/hooks")
+        endif()
+    endif()
+endif()
+
 set(copy_hook 0)
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit")
+if(NOT hooks_dir)
+    message(STATUS "Not a git checkout, skipping the clang-format pre-commit hook")
+elseif(NOT EXISTS "${hooks_dir}/pre-commit")
     message(WARNING "clang-format pre-commit hook not found, installing")
     set(copy_hook 1)
 else()
-    file(MD5 "${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit" precommit_md5)
+    file(MD5 "${hooks_dir}/pre-commit" precommit_md5)
     file(MD5 "${PROJECT_SOURCE_DIR}/clang-format.hook" curhook_md5)
     # STREQUAL, not EQUAL: EQUAL is a numeric comparison, and MD5 hashes are hex
     # strings. It misfires both ways -- two identical hashes beginning with a hex
@@ -37,9 +65,9 @@ endif()
 # executable bit, so the check above leaves it in place and git keeps ignoring
 # it. Test the bit separately to repair those clones. UNIX only: Windows has no
 # executable bit and git there runs hooks regardless.
-if(NOT copy_hook AND UNIX)
+if(hooks_dir AND NOT copy_hook AND UNIX)
     execute_process(
-        COMMAND test -x "${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit"
+        COMMAND test -x "${hooks_dir}/pre-commit"
         RESULT_VARIABLE hook_exec_test
     )
     if(NOT hook_exec_test EQUAL 0)
@@ -53,14 +81,14 @@ if(copy_hook)
     # rather than relying on the mode file(COPY) carries over from the source.
     # FILE_PERMISSIONS keeps this working on CMake 3.15 (file(CHMOD) needs 3.19).
     file(COPY "${PROJECT_SOURCE_DIR}/clang-format.hook"
-        DESTINATION "${PROJECT_SOURCE_DIR}/.git/hooks"
+        DESTINATION "${hooks_dir}"
         FILE_PERMISSIONS
             OWNER_READ OWNER_WRITE OWNER_EXECUTE
             GROUP_READ GROUP_EXECUTE
             WORLD_READ WORLD_EXECUTE
     )
-    file(RENAME "${PROJECT_SOURCE_DIR}/.git/hooks/clang-format.hook"
-        "${PROJECT_SOURCE_DIR}/.git/hooks/pre-commit"
+    file(RENAME "${hooks_dir}/clang-format.hook"
+        "${hooks_dir}/pre-commit"
     )
 endif()
 
