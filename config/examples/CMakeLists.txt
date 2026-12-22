@@ -22,11 +22,11 @@ include(../SetupCommon.cmake)
 
 function(create_example EXNAME)
     add_executable(${EXNAME}
-        ${CMAKE_SOURCE_DIR}/examples/${EXNAME}.cpp
+        ${bellhoptoplevel_SOURCE_DIR}/examples/${EXNAME}.cpp
     )
     target_link_libraries(${EXNAME} PUBLIC bellhopcxxlib Threads::Threads)
-    target_include_directories(${EXNAME} PUBLIC "${CMAKE_SOURCE_DIR}/include")
-    target_include_directories(${EXNAME} PUBLIC "${CMAKE_SOURCE_DIR}/glm")
+    target_include_directories(${EXNAME} PUBLIC "${bellhoptoplevel_SOURCE_DIR}/include")
+    target_include_directories(${EXNAME} PUBLIC "${bellhoptoplevel_SOURCE_DIR}/glm")
 endfunction()
 
 create_example(background)
