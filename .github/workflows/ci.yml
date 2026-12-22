@@ -6,7 +6,7 @@ name: CI
 
 on:
   push:
-    branches: [ main, "claude/**" ]
+    branches: [ main ]   # 作業ブランチは pull_request 側で実行 (二重実行を避ける)
     tags: [ "v*" ]
   pull_request:
     branches: [ main ]
