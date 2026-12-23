@@ -26,7 +26,12 @@ else()
     set(BUILD_TYPE_INTERNAL Release)
 endif()
 set(CMAKE_BUILD_TYPE ${BUILD_TYPE_INTERNAL})
-set(CMAKE_CONFIGURATION_TYPES ${CMAKE_BUILD_TYPE} CACHE STRING "" FORCE) # Only allow Visual Studio to generate the correct build type (not default to Debug)
+# Only allow Visual Studio to generate the correct build type (not default to Debug).
+# This is a cache variable, so leave it alone when another project includes this one
+# with add_subdirectory(): it would change that project's configurations too.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(CMAKE_CONFIGURATION_TYPES ${CMAKE_BUILD_TYPE} CACHE STRING "" FORCE)
+endif()
 
 project(bellhoptoplevel LANGUAGES NONE)
 

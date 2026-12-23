@@ -19,9 +19,11 @@ set(CMAKE_CXX_STANDARD 17) # C++17
 set(CMAKE_CXX_STANDARD_REQUIRED ON) # ...is required
 set(CMAKE_CXX_EXTENSIONS OFF) # ...without compiler extensions like gnu++11
 set(CMAKE_POSITION_INDEPENDENT_CODE ON) # Necessary to build shared libraries
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+# bellhoptoplevel_SOURCE_DIR, not CMAKE_SOURCE_DIR: the latter is the parent project's
+# directory when this project is included with add_subdirectory().
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${bellhoptoplevel_SOURCE_DIR}/bin)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${bellhoptoplevel_SOURCE_DIR}/bin)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${bellhoptoplevel_SOURCE_DIR}/bin)
 
 # Set default compile flags for each platform
 if(CMAKE_COMPILER_IS_GNUCXX)
@@ -120,8 +122,8 @@ set(common_source
     trace.hpp
 )
 
-prependlist(common_includes "${CMAKE_SOURCE_DIR}/include/bhc/" ${common_includes})
-prependlist(common_source "${CMAKE_SOURCE_DIR}/src/" ${common_source})
+prependlist(common_includes "${bellhoptoplevel_SOURCE_DIR}/include/bhc/" ${common_includes})
+prependlist(common_source "${bellhoptoplevel_SOURCE_DIR}/src/" ${common_source})
 
 if(NOT BHC_DIM_ENABLE_2D AND NOT BHC_DIM_ENABLE_3D AND NOT BHC_DIM_ENABLE_NX2D)
     message(FATAL_ERROR "2D, 3D, and Nx2D dim modes all disabled, nothing to build!")
@@ -146,8 +148,8 @@ function(bhc_setup_target target_name defs use_addl)
         target_compile_definitions(${target_name} PRIVATE "${addl_defs}")
         target_include_directories(${target_name} PRIVATE "${addl_includes}")
     endif()
-    target_include_directories(${target_name} PUBLIC "${CMAKE_SOURCE_DIR}/include")
-    target_include_directories(${target_name} PUBLIC "${CMAKE_SOURCE_DIR}/glm")
+    target_include_directories(${target_name} PUBLIC "${bellhoptoplevel_SOURCE_DIR}/include")
+    target_include_directories(${target_name} PUBLIC "${bellhoptoplevel_SOURCE_DIR}/glm")
     target_link_libraries(${target_name} PUBLIC Threads::Threads)
     if(WIN32)
         set_property(TARGET ${target_name} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
@@ -157,12 +159,12 @@ endfunction()
 function(bhc_create_executable target_name defs)
     add_executable(${target_name}
         $<TARGET_OBJECTS:${objlibname}>
-        ${CMAKE_SOURCE_DIR}/src/cmdline.cpp
+        ${bellhoptoplevel_SOURCE_DIR}/src/cmdline.cpp
     )
     bhc_setup_target(${target_name} "${defs};BHC_CMDLINE=1" 1)
 endfunction()
 
-include(${CMAKE_SOURCE_DIR}/config/GenTemplates.cmake)
+include(${bellhoptoplevel_SOURCE_DIR}/config/GenTemplates.cmake)
 
 function(bhc_add_libs_exes type_name gen_extension addl_sources addl_includes addl_defs)
     set(exename "bellhop${type_name}")

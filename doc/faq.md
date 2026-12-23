@@ -112,6 +112,19 @@ the Git repo.
 
 ### How do I use `bellhopcxxlib` as a library in another project?
 
+If your project uses CMake, add this repo as a Git submodule and let CMake set up the
+include paths and linking:
+
+```cmake
+set(BHC_ENABLE_CUDA OFF CACHE BOOL "")    # for the C++ version only
+set(BHC_BUILD_EXAMPLES OFF CACHE BOOL "")
+add_subdirectory(bellhopcuda)
+target_link_libraries(your_program PRIVATE bellhopcxxlib) # or bellhopcxxstatic
+```
+
+The points below about C++17 and `BHC_DLL_IMPORT` still apply. Otherwise, set it up
+by hand:
+
 - Copy the `[bellhopcuda repo]/include/bhc` directory to an `include` directory
 in your parent project. Or, if a Git submodule, add the `[bellhopcuda repo]/include`
 directory to your include paths.
