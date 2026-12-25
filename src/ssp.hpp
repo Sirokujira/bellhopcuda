@@ -472,10 +472,15 @@ template<bool O3D, bool R3D> HOST_DEVICE inline bool SingleSSP(
     bhcParams<O3D> &params, const VEC23<R3D> &x, float &sound_speed)
 {
     Origin<O3D, R3D> org;
+    if constexpr(O3D && !R3D) {
+        // There is no ray here to define the Nx2D plane, so x is range and depth in
+        // the plane through the ocean origin along the X axis.
+        org.xs      = vec3(RL(0.0), RL(0.0), RL(0.0));
+        org.tradial = vec2(RL(1.0), RL(0.0));
+    }
     char st = params.ssp->Type;
-    VEC23<R3D> t;
-    t *= 0;
-    t[0] = 1;
+    VEC23<R3D> t(RL(0.0));
+    t[0] = RL(1.0);
     SSPOutputs<R3D> sspo;
     SSPSegState iSeg;
     iSeg.r = iSeg.x = iSeg.y = iSeg.z = 0;
@@ -509,6 +514,7 @@ template<bool O3D, bool R3D> HOST_DEVICE inline bool SingleSSP(
         return false;
     }
 
+    if(HasErrored(&errState)) return false;
     sound_speed = static_cast<float>(sspo.ccpx.real());
     return true;
 }

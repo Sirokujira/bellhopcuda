@@ -436,6 +436,10 @@ extern template BHC_API void finalize<true, true>(
 /**
  * Return the sound speed (scalar) at the input point.
  *
+ * x: 2D: range, depth. 3D: X, Y, depth. Nx2D: range, depth, where range is measured
+ * from the ocean origin along the X axis; to query any other point of a 3D ocean, use
+ * the 3D version. All in meters.
+ *
  * returns: false if an error occurred, true if no errors.
  */
 template<bool O3D, bool R3D> bool get_ssp(
