@@ -515,41 +515,55 @@ private:
     int32_t iwidth, fwidth, dwidth;
     Style envStyle;
 
+    /**
+     * Whether s reads back as r, except for the few units in the last place which come
+     * from converting units (e.g. km to m and back).
+     */
+    static bool isaccurate(const std::string &s, double r, bool isfloat)
+    {
+        double eps = isfloat ? (double)std::numeric_limits<float>::epsilon()
+                             : std::numeric_limits<double>::epsilon();
+        return std::abs(strtod(s.c_str(), nullptr) - r) <= 4.0 * eps * std::abs(r);
+    }
+
+    /**
+     * Shortest representation of r (at least 6 significant digits if r has them) which
+     * does not lose accuracy when read back in.
+     */
+    static std::string shortest(double r, bool isfloat)
+    {
+        std::string s;
+        for(int p = 6; p <= std::numeric_limits<double>::max_digits10; ++p) {
+            std::stringstream ss;
+            ss << std::uppercase << std::setprecision(p) << r;
+            s = ss.str();
+            if(std::isfinite(r) && s.find_first_of(".E") == std::string::npos) s += ".0";
+            if(isaccurate(s, r, isfloat)) break;
+        }
+        if(std::abs(r) < 1e15 && r == std::floor(r)) {
+            // Write out integers in full: 1000000.0 not 1E+06
+            std::stringstream ss;
+            ss << std::fixed << std::setprecision(1) << r;
+            s = ss.str();
+        }
+        return s;
+    }
+
     void writedouble(double r, int32_t width, bool exp3)
     {
         if(envStyle == Style::WRITTEN_BY_HAND) {
-            std::stringstream ss;
-            ss << r;
-            std::string s = ss.str();
-            ostr << std::defaultfloat;
-            if(s.find(".") == std::string::npos) {
-                ostr << std::showpoint;
-                ostr << std::setiosflags(std::ios_base::fixed);
-                ostr << std::setprecision(1);
-            } else if(std::abs(r) < RL(1e-6)) {
-                ostr << std::noshowpoint;
-                ostr << std::setiosflags(std::ios_base::scientific);
-                ostr << std::setw(13);
-                ostr << std::setprecision(6);
-            } else {
-                ostr << std::noshowpoint;
-                ostr << std::setprecision(6);
-            }
-            ostr << std::setiosflags(std::ios_base::uppercase) << r << ' ';
+            ostr << shortest(r, !exp3) << ' ';
             return;
         } else if(envStyle == Style::MATLAB_OUTPUT) {
-            ostr << std::defaultfloat;
+            std::stringstream ss;
             if(std::abs(r) < RL(1e-6)) {
-                ostr << std::noshowpoint;
-                ostr << std::setiosflags(std::ios_base::scientific);
-                ostr << std::setw(13);
-                ostr << std::setprecision(6);
+                ss << std::scientific << std::setw(13);
             } else {
-                ostr << std::showpoint;
-                ostr << std::setiosflags(std::ios_base::fixed);
-                ostr << std::setprecision(6);
+                ss << std::fixed;
             }
-            ostr << r << ' ';
+            ss << std::setprecision(6) << r;
+            std::string s = ss.str();
+            ostr << (isaccurate(s, r, !exp3) ? s : shortest(r, !exp3)) << ' ';
             return;
         }
         if(width <= 0) {

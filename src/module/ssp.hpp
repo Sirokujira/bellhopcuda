@@ -198,8 +198,26 @@ public:
         if(ssp->Type == 'A') return;
 
         if(ssp->Type == 'Q' || ssp->Type == 'H') {
-            ENVFile << params.Bdry->Bot.hs.Depth;
-            ENVFile.write("/ ! Dummy profile, overwritten by .ssp file\n");
+            // The .ssp file overrides the sound speeds here, but not the densities
+            // (nor, for quad, the depths), so the whole profile must be written.
+            // For hexahedral, if the original profile had fewer points than the .ssp
+            // file, the values past its end are NaN, see SegZToZ; don't write those.
+            int32_t n = 1;
+            while(n < ssp->NPts && std::isfinite(ssp->rho[n])) ++n;
+            // Reading the profile stops at the bottom depth. For hexahedral, the grid
+            // may not end there, but these depths are also overridden, so any depths
+            // which give the right number of points will do.
+            real top = ssp->z[0], bot = params.Bdry->Bot.hs.Depth;
+            bool useZ = ssp->Type == 'Q' || ssp->z[n - 1] == bot;
+            for(int32_t i = 0; i < n; ++i) {
+                real z = ssp->z[i];
+                if(!useZ) z = i == n - 1 ? bot : top + (bot - top) * i / (n - 1);
+                ENVFile << z;
+                ENVFile << ssp->alphaR[i] << ssp->betaR[i];
+                ENVFile << ssp->rho[i] << ssp->alphaI[i] << ssp->betaI[i];
+                if(i == 0) ENVFile.write("! Sound speeds overridden by .ssp file");
+                ENVFile << '\n';
+            }
         } else {
             for(int32_t i = 0; i < ssp->NPts; ++i) {
                 if(i >= 1 && ssp->betaR[i] == ssp->betaR[i - 1]
