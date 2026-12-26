@@ -23,6 +23,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <cctype>
 #include <memory>
 #include <vector>
+#include <limits>
 #include <string>
 #include <locale>
 #include <algorithm>
@@ -323,7 +324,7 @@ template<typename REAL> inline void SubTab(REAL *x, int32_t Nx)
  */
 template<typename REAL> inline void UnSubTab(
     LDOFile &f, REAL *x, int32_t Nx, const char *nLabel, const char *xLabel,
-    REAL scale = (REAL)(1), int32_t stridereals = 1)
+    REAL scale = (REAL)(1), int32_t stridereals = 1, const int32_t *afterN = nullptr)
 {
     bool doSubTab = true;
     REAL firstx = (REAL)(0), lastx = (REAL)(0);
@@ -343,9 +344,19 @@ template<typename REAL> inline void UnSubTab(
                 doSubTab = false;
                 break;
             }
+            // Zeros must be reproduced exactly by SubTab. E.g. if there is a source at
+            // the origin, and the origin is on a boundary between bathymetry segments,
+            // even a tiny offset can put the source in a different segment.
+            REAL x0  = firstx * scale;
+            REAL xst = STD::fma((REAL)i, (lastx * scale - x0) / (REAL)(Nx - 1), x0);
+            if(x[stridereals * i] == (REAL)(0) && xst != (REAL)(0)) {
+                doSubTab = false;
+                break;
+            }
         }
     }
     f << Nx;
+    if(afterN != nullptr) f << *afterN;
     if(nLabel != nullptr) {
         f.write("! ");
         f.write(nLabel);

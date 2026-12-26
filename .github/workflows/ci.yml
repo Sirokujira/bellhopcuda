@@ -50,6 +50,9 @@ jobs:
           test -s DickinsB.shd
           grep -q "Dickins seamount" DickinsB.prt
 
+      - name: Test — writeenv round trip
+        run: ./test_writeenv.sh
+
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4
         with:

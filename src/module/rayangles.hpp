@@ -98,14 +98,17 @@ public:
         if constexpr(!BEARING || O3D) {
             AngleInfo &a = GetAngle(params);
             const char *nLabel, *xLabel;
+            // option to trace a single beam, see Read
+            const int32_t *iSingle = params.Bdry->Top.hs.Opt[5] == 'I' ? &a.iSingle
+                                                                       : nullptr;
             if constexpr(BEARING) {
-                nLabel = "Nbeta";
+                nLabel = iSingle != nullptr ? "Nbeta, iSingle" : "Nbeta";
                 xLabel = "beta (degrees) bearing angle fan";
             } else {
-                nLabel = "NBEAMS";
+                nLabel = iSingle != nullptr ? "NBEAMS, iSingle" : "NBEAMS";
                 xLabel = "ALPHA (degrees)";
             }
-            UnSubTab(ENVFile, a.angles, a.n, nLabel, xLabel, RadDeg);
+            UnSubTab(ENVFile, a.angles, a.n, nLabel, xLabel, RadDeg, 1, iSingle);
         }
     }
 
@@ -218,9 +221,9 @@ private:
             // you're letting ME choose? OK: ideas based on an isospeed ocean
             // limit based on phase of adjacent beams at maximum range
             constexpr real c0 = FL(1500.0);
-            a.n = bhc::max(
-                (int)((BEARING ? FL(0.1) : FL(0.3)) * params.Pos->Rr[params.Pos->NRr - 1] 
-                * params.freqinfo->freq0 / c0),
+            a.n               = bhc::max(
+                (int)((BEARING ? FL(0.1) : FL(0.3)) * params.Pos->Rr[params.Pos->NRr - 1]
+                      * params.freqinfo->freq0 / c0),
                 300);
 
             if constexpr(!BEARING) {
