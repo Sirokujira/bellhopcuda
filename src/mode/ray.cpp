@@ -345,8 +345,13 @@ template<bool O3D, bool R3D> void ReadOutRay(
         VEC23<R3D> t(RL(0.0));
         if constexpr(O3D && !R3D) {
             rayinfo->results[NRays].org.xs = firstpoints[NRays];
-            t = XYCOMP(lastpoints[NRays] - firstpoints[NRays]);
-            t *= RL(1.0) / glm::length(t);
+            t        = XYCOMP(lastpoints[NRays] - firstpoints[NRays]);
+            real len = glm::length(t);
+            if(len > RL(0.0)) {
+                t *= RL(1.0) / len;
+            } else {
+                t = vec2(RL(1.0), RL(0.0)); // Vertical ray, any direction will do
+            }
             rayinfo->results[NRays].org.tradial = t;
         }
         rayinfo->results[NRays].ray[Nsteps - 1].NumTopBnc = NumTopBnc;
