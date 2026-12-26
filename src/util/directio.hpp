@@ -129,9 +129,14 @@ public:
         if(!(istr.good() && istr.is_open())) {
             ExternalError(_internal, "Failed to open DirectIFile %s", path.c_str());
         }
-        int32_t temp;
+        int32_t temp = 0;
         istr.read((char *)&temp, 4);
-        recl = temp * 4;
+        if(!istr.good() || temp <= 0) {
+            ExternalError(
+                _internal, "DirectIFile %s is empty or has invalid record length %d",
+                path.c_str(), temp);
+        }
+        recl = (size_t)temp * 4;
         istr.seekg(0, istr.end);
         fileLen = istr.tellg();
         if((fileLen % recl) != 0) {

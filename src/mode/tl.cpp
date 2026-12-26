@@ -290,10 +290,8 @@ template<bool O3D, bool R3D> void ReadOutTL(
     DIFREADV(SHDFile, Pos->NSz);
     DIFREADV(SHDFile, Pos->NRz);
     DIFREADV(SHDFile, Pos->NRr);
-    float temp;
-    DIFREADV(SHDFile, temp);
-    freqinfo->freq0 = temp;
-    float atten;
+    DIFREADV(SHDFile, freqinfo->freq0);
+    real atten; // Must be real, not float, to match WriteHeader
     DIFREADV(SHDFile, atten);
 
     if(freqinfo->Nfreq != 1) { EXTERR("Nfreq in SHDFile being loaded is not 1"); }
