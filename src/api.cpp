@@ -396,6 +396,7 @@ template<bool O3D, bool R3D> bool run(
         sw.tock("Preprocess");
 
         sw.tick();
+        ResetErrState(&GetInternal(params)->errState);
         mo->Run(params, outputs);
         if(GetInternal(params)->blocking) {
             sw.tock("Run");
@@ -432,6 +433,9 @@ template<bool O3D, bool R3D> bool postprocess(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
     try {
+        if(!GetInternal(params)->blocking) {
+            CheckReportErrors(GetInternal(params), &GetInternal(params)->errState);
+        }
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
         mo->Postprocess(params, outputs);
         if(IsAlsoEigenraysRun(params.Beam)) {
