@@ -139,12 +139,10 @@ template<bool O3D, bool R3D> void RayModeWorker(
         GetInternal(params)->completedRayCount++;
     }
 
-    GetInternal(params)->activeThreadCount--;
-    if(GetInternal(params)->activeThreadCount == 0) {
+    if(--GetInternal(params)->activeThreadCount == 0) {
         if(GetInternal(params)->completedCallback != nullptr) {
             GetInternal(params)->completedCallback();
         }
-        CheckReportErrors(GetInternal(params), errState);
     }
 }
 
@@ -184,6 +182,11 @@ template<bool O3D, bool R3D> void RunRayMode(
         } else {
             threads[i].detach();
         }
+    }
+    // This throws, so it must not be done in the worker threads. If running in the
+    // background, it is done in postprocess().
+    if(GetInternal(params)->blocking) {
+        CheckReportErrors(GetInternal(params), &GetInternal(params)->errState);
     }
 }
 

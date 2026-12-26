@@ -59,13 +59,7 @@ public:
     {
         SSPStructure *ssp         = params.ssp;
         params.Bdry->Bot.hs.Depth = ssp->z[1];
-        for(int32_t i = 0; i < 2; ++i) {
-            ssp->alphaR[i] = RL(1500.0);
-            ssp->alphaI[i] = RL(0.0);
-            ssp->rho[i]    = RL(1.0);
-            ssp->betaR[i]  = RL(0.0);
-            ssp->betaI[i]  = RL(0.0);
-        }
+        for(int32_t i = 0; i < 2; ++i) SetDefaultPoint(ssp, i);
 
         ssp->dirty = true;
         Preprocess(params);
@@ -302,7 +296,7 @@ public:
         if constexpr(!O3D) {
             // quad
             ssp->Type = 'Q';
-            ssp->NPts = NPts_Nx;
+            ssp->Nz   = NPts_Nx;
             ssp->Nr   = Nr_Ny;
         } else {
             // hexahedral
@@ -314,6 +308,10 @@ public:
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.y, ssp->Ny);
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.z, ssp->Nz);
         }
+        // The profile is also used for the density, so set the new points to the defaults
+        if(ssp->Nz > MaxSSP) EXTERR("ssp: Number of SSP points in Z exceeds limit");
+        for(int32_t i = ssp->NPts; i < ssp->Nz; ++i) SetDefaultPoint(ssp, i);
+        ssp->NPts = ssp->Nz;
         AllocateArrays(params);
         ssp->dirty = true;
     }
@@ -372,10 +370,15 @@ public:
                 EXTERR("ssp: Hexahedral: The z coordinates in the SSP must be monotone "
                        "increasing");
             }
+            // The user only fills in Seg.z, but z is checked below
+            SegZToZ(params);
             break;
         case 'A': break;
         default: EXTERR("PreprocessSSP: Invalid profile option %c", ssp->Type);
         }
+
+        // Nz is only independent in hexahedral mode
+        if(ssp->Type != 'H') ssp->Nz = ssp->NPts;
 
         if(ssp->NPts > MaxSSP) {
             EXTERR("ReadSSP: Number of SSP points exceeds limit");
@@ -575,6 +578,14 @@ public:
     }
 
 private:
+    static void SetDefaultPoint(SSPStructure *ssp, int32_t i)
+    {
+        ssp->alphaR[i] = RL(1500.0);
+        ssp->alphaI[i] = RL(0.0);
+        ssp->rho[i]    = RL(1.0);
+        ssp->betaR[i]  = RL(0.0);
+        ssp->betaI[i]  = RL(0.0);
+    }
     inline void SegZToZ(bhcParams<O3D> &params) const
     {
         SSPStructure *ssp = params.ssp;

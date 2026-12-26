@@ -76,6 +76,10 @@ public:
         default: params.Beam->RunType[1] = 'G';
         }
 
+        // Copy value back to RunType in case the source beam pattern was set up
+        // externally
+        params.Beam->RunType[2] = params.sbp->SBPFlag;
+
         if(params.Beam->RunType[3] != 'X') params.Beam->RunType[3] = 'R';
 
         if(params.Beam->RunType[4] != 'I') params.Beam->RunType[4] = 'R';

@@ -152,7 +152,9 @@ extern template BHC_API void extsetup_rayelevations<true>(
  * be exactly one bearing angle of 0.0; it is set up this way by default so you
  * never need to call this function. Note that in Nx2D mode, these angles are
  * replaced with the receiver bearing angles. Set params.Angles->beta.inDegrees
- * depending on whether you enter the data in degrees or radians.
+ * depending on whether you enter the data in degrees or radians. If the angles
+ * are in degrees and the last one is the first one plus 360, it is removed by
+ * run() etc. (changing params.Angles->beta.n), so that beam is not counted twice.
  */
 template<bool O3D> void extsetup_raybearings(bhcParams<O3D> &params, int32_t n);
 extern template BHC_API void extsetup_raybearings<false>(
@@ -186,7 +188,9 @@ extern template BHC_API void extsetup_freqvec<true>(
  * Reallocate altimetry data to the given size (for 2D this is range, for
  * 3D/Nx2D this is X/Y). After calling this, fill in the coordinates of the
  * boundary points in params.bdinfo->top.bd[:].x. The R/X/Y values need not be
- * uniformly spaced but they must be monotonically increasing.
+ * uniformly spaced but they must be monotonically increasing. They must cover
+ * everywhere the rays go (including behind the source); unlike when reading a
+ * file in 2D, the boundary is not extended past the first and last points.
  *
  * 2D: If params.bdinfo->top.type[1] == 'L', also must fill in params.bdinfo->
  * top.bd[:].hs.{alphaR, betaR, rho, alphaI, betaI}.
@@ -214,7 +218,7 @@ extern template BHC_API void extsetup_bathymetry<true>(
     bhcParams<true> &params, const IORI2<true> &NPts, const int32_t &NBotProvinces);
 /**
  * Reallocate the top reflection coefficients to the given size. This also sets
- * params.Bdry->Top.hs.Opt[1] to 'F' (file) to use the reflection coefficients.
+ * params.Bdry->Top.hs.bc to 'F' (file) to use the reflection coefficients.
  * If you don't want to use them anymore, set that flag to something else like
  * 'V' (vacuum). Also set params.refl->top.inDegrees to the appropriate value.
  */
@@ -223,7 +227,7 @@ extern template BHC_API void extsetup_trc<false>(bhcParams<false> &params, int32
 extern template BHC_API void extsetup_trc<true>(bhcParams<true> &params, int32_t NPts);
 /**
  * Reallocate the bottom reflection coefficients to the given size. This also sets
- * params.Bdry->Bot.hs.Opt[0] to 'F' (file) to use the reflection coefficients.
+ * params.Bdry->Bot.hs.bc to 'F' (file) to use the reflection coefficients.
  * If you don't want to use them anymore, set that flag to something else like
  * 'R' (rigid). Also set params.refl->bot.inDegrees to the appropriate value.
  */
@@ -321,7 +325,8 @@ extern template BHC_API bool run<true, true>(
 /**
  * Postprocess the computation.
  * Only needed if the run is done in the background, e.g.,
- *   if you call bhc::extsetup_blocking(true)
+ *   if you call bhc::extsetup_blocking(params, false)
+ * Errors which occurred during the background run are also reported here.
  *
  * returns: false if an error occurred, true if no errors.
  */

@@ -53,6 +53,12 @@ jobs:
       - name: Test — writeenv / readout round trip
         run: ./test_roundtrip.sh
 
+      - name: Test — library extsetup functions
+        run: |
+          g++ -std=c++17 -Iinclude -Iglm test/extsetup.cpp bin/libbellhopcxxlib.so \
+            -Wl,-rpath,"$PWD/bin" -pthread -o /tmp/smoke/extsetup
+          cd /tmp/smoke && ./extsetup
+
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4
         with:

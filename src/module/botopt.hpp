@@ -51,6 +51,9 @@ public:
     }
     virtual void Validate(bhcParams<O3D> &params) const override
     {
+        // Copy value back to BotOpt in case the user modified the other one
+        params.Bdry->Bot.hs.Opt[0] = params.Bdry->Bot.hs.bc;
+
         switch(params.Bdry->Bot.hs.Opt[1]) {
         case '~':
         case '*': break;
