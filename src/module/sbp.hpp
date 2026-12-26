@@ -105,7 +105,7 @@ public:
     void ExtSetup(bhcParams<O3D> &params, int32_t NSBPPts) const
     {
         params.sbp->NSBPPts = NSBPPts;
-        trackallocate(params, Description, params.sbp->SrcBmPat, params.sbp->NSBPPts);
+        trackallocate(params, Description, params.sbp->SrcBmPat, params.sbp->NSBPPts * 2);
     }
 
     virtual void Validate(bhcParams<O3D> &params) const override
