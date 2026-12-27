@@ -38,10 +38,11 @@ public:
 
     virtual void SetupPre(bhcParams<O3D> &params) const override
     {
-        params.atten->t        = FL(20.0);
-        params.atten->Salinity = FL(35.0);
-        params.atten->pH       = FL(8.0);
-        params.atten->z_bar    = FL(0.0);
+        params.atten->t          = FL(20.0);
+        params.atten->Salinity   = FL(35.0);
+        params.atten->pH         = FL(8.0);
+        params.atten->z_bar      = FL(0.0);
+        params.atten->NBioLayers = 0;
     }
     virtual void Default(bhcParams<O3D> &) const override {}
 };

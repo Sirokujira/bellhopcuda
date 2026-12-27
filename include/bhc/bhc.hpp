@@ -305,7 +305,7 @@ extern template BHC_API bool echo<true>(bhcParams<true> &params);
 
 /**
  * Runs the selected run type and places the results in the appropriate struct
- * within outputs.
+ * within outputs. The results of any previous run (of any run type) are freed.
  *
  * returns: false if an error occurred, true if no errors.
  */

@@ -163,8 +163,10 @@ template<bool O3D, bool R3D> static void Test(
         std::isfinite(diff) && diff > 1e-3, name,
         "changes the results (" + std::to_string(diff) + ")");
     diff = Difference(ext, Run<O3D, R3D>(name.c_str(), nullptr, nullptr));
+    // With 32-bit floats, rounding changes the phase at high frequencies
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
     Check(
-        diff < 1e-4, name,
+        diff < tolerance, name,
         "same results from the environment file (" + std::to_string(diff) + ")");
 }
 
@@ -190,6 +192,73 @@ static void TestRunError(bool blocking)
     }
     bool reported = messages.find("BHC_ERR_OUTSIDE_BATHYMETRY") != std::string::npos;
     Check(!ok && reported, name, "error is returned");
+    bhc::finalize(params, outputs);
+}
+
+/// Everything which should not depend on previous runs
+static std::vector<double> GetResults(
+    const bhc::bhcParams<false> &params, const bhc::bhcOutputs<false, false> &outputs)
+{
+    std::vector<double> res;
+    const char runType = params.Beam->RunType[0];
+    if(runType == 'R' || runType == 'E') {
+        const bhc::RayInfo<false, false> *rayinfo = outputs.rayinfo;
+        for(int32_t i = 0; i < rayinfo->NRays; ++i) {
+            const bhc::RayResult<false, false> &ray = rayinfo->results[i];
+            res.push_back(ray.Nsteps);
+            for(int32_t is = 0; ray.ray != nullptr && is < ray.Nsteps; ++is) {
+                res.push_back(ray.ray[is].x.x);
+                res.push_back(ray.ray[is].x.y);
+            }
+        }
+        return res;
+    }
+    size_t n = (size_t)params.Pos->NRz_per_range * params.Pos->NRr;
+    for(size_t i = 0; i < n; ++i) {
+        if(runType == 'C') {
+            res.push_back(outputs.uAllSources[i].real());
+            res.push_back(outputs.uAllSources[i].imag());
+            continue;
+        }
+        const bhc::ArrInfo *arrinfo = outputs.arrinfo;
+        res.push_back(arrinfo->NArr[i]);
+        for(int32_t j = 0; j < arrinfo->NArr[i]; ++j) {
+            const bhc::Arrival &arr = arrinfo->Arr[i * arrinfo->MaxNArr + j];
+            res.push_back(arr.a);
+            res.push_back(arr.delay.real());
+        }
+    }
+    return res;
+}
+
+/// Runs each run type in turn, compared to only running that one
+static void TestRepeatedRuns(const std::string &runTypes)
+{
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 100000000;
+    auto setup        = [&](bhc::bhcParams<false> &params,
+                     bhc::bhcOutputs<false, false> &outputs) {
+        bhc::setup(init, params, outputs);
+        BaseSetup(params);
+        bhc::extsetup_rcvrranges(params, 2);
+        Fill(params.Pos->Rr, 2, 3, 3);
+        bhc::extsetup_rcvrdepths(params, 2);
+        Fill(params.Pos->Rz, 2, 500, 2000);
+    };
+    bhc::bhcParams<false> params, single;
+    bhc::bhcOutputs<false, false> outputs, singleOutputs;
+    setup(params, outputs);
+    for(size_t i = 0; i < runTypes.size(); ++i) {
+        setup(single, singleOutputs);
+        params.Beam->RunType[0] = single.Beam->RunType[0] = runTypes[i];
+        bool ok = bhc::run(single, singleOutputs) && bhc::run(params, outputs);
+        std::vector<double> res;
+        if(ok) res = GetResults(single, singleOutputs);
+        Check(
+            res.size() > 0 && res == GetResults(params, outputs), "repeated_runs",
+            runTypes.substr(0, i) + "[" + runTypes[i] + "] same results as a single run");
+        bhc::finalize(single, singleOutputs);
+    }
     bhc::finalize(params, outputs);
 }
 
@@ -270,6 +339,26 @@ int main()
         params.ssp->rangeInKm = true;
     });
 
+    Test<false, false>("volume_attenuation_francois_garrison", [](auto &params) {
+        params.freqinfo->freq0   = 5000;
+        params.ssp->AttenUnit[1] = 'F';
+        params.atten->t          = 5;
+        params.atten->Salinity   = 34;
+        params.atten->pH         = 7.9;
+        params.atten->z_bar      = 1000;
+        params.ssp->dirty        = true;
+    });
+    Test<false, false>("volume_attenuation_biological", [](auto &params) {
+        params.freqinfo->freq0   = 5000;
+        params.ssp->AttenUnit[1] = 'B';
+        params.atten->NBioLayers = 2;
+        params.atten->bio[0]     = {0, 1000, 5000, 3, 5};
+        params.atten->bio[1]     = {4000, 5000, 6000, 3, 5};
+        params.ssp->dirty        = true;
+    });
+
+    TestRepeatedRuns("REAC");
+    TestRepeatedRuns("EECAER");
     TestRunError(true);
     TestRunError(false);
 
