@@ -54,6 +54,11 @@ Both compilation paths will produce a set of executables and libraries in a bin 
 CUDA-enabled version (bellhopcuda*) having additional GPU support. Note that building with CUDA
 is hardware specific; ensure your GPU is compatible with the CUDA version you have installed.
 
+By default, code is generated for the GPUs in the machine you are building on. To build on
+a machine without a GPU, or for a different one, set the architectures, e.g.
+`-DBHC_CUDA_ARCHITECTURES=70` or `"-DBHC_CUDA_ARCHITECTURES=75;86"`. The minimum is 60 on
+Linux and 70 on Windows.
+
 ### Dependencies
 
 Apart from a C++17 compiler and CMake, the CPU build needs only the system threads
@@ -62,8 +67,7 @@ HDF5, or MPI — multithreading is done with `std::thread`. Passing `-DOpenMP_*`
 `-DLAPACKE_*`, `-DUSE_HDF5`, `-DWITH_MPI` or similar has no effect; CMake reports
 them under "Manually-specified variables were not used by the project".
 
-All build options this project understands are prefixed `BHC_` (plus
-`CUDA_ALL_ARCHES`); see the `option(...)` lines in the top-level `CMakeLists.txt`,
+All build options this project understands are prefixed `BHC_`; see the `option(...)` lines in the top-level `CMakeLists.txt`,
 or list them with `cmake -B build -LH | grep BHC_`. In particular, CUDA is toggled
 with `-DBHC_ENABLE_CUDA=OFF`, not `-DWITH_CUDA=OFF`.
 

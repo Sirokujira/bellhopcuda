@@ -29,7 +29,7 @@ UnderwaterTab / OceanEnvironment の「Bellhop (Gaussian beam)」に対応)。
 |---|---|
 | `bellhopcxx` | CPU 版 (2D/Nx2D/3D 統合)。`.env` 入力 → `.shd`/`.arr`/`.ray` 出力 |
 | `bellhopcxx2d` / `bellhopcxx3d` / `bellhopcxxnx2d` | 次元特化版 |
-| `bellhopcuda` | CUDA 版 (要 NVIDIA GPU、CI 対象外) |
+| `bellhopcuda` | CUDA 版 (要 NVIDIA GPU、CI ではコンパイルのみ確認) |
 | `libbellhopcxxlib` | ライブラリ組込み用 (examples/ 参照) |
 
 ### CI / Release

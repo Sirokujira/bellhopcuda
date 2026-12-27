@@ -133,6 +133,42 @@ jobs:
           "$GITHUB_WORKSPACE/bin/bellhopcxx" DickinsB
           test -s DickinsB.shd
 
+  # CUDA 版。ランナーに GPU がないため、コンパイルと「GPU なし」エラーの確認のみ。
+  # ビルド時間を抑えるため、影響関数と SSP は 1 種類ずつに絞る。
+  build-cuda:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install CUDA compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nvidia-cuda-toolkit
+
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBHC_CUDA_ARCHITECTURES=70
+          -DBHC_BUILD_EXAMPLES=OFF
+          -DBHC_INFL_ENABLE_CERVENY_RAYCEN=OFF -DBHC_INFL_ENABLE_CERVENY_CART=OFF
+          -DBHC_INFL_ENABLE_GEOM_RAYCEN=OFF -DBHC_INFL_ENABLE_SGB=OFF
+          -DBHC_SSP_ENABLE_N2LINEAR=OFF -DBHC_SSP_ENABLE_CUBIC=OFF
+          -DBHC_SSP_ENABLE_PCHIP=OFF -DBHC_SSP_ENABLE_QUAD=OFF
+          -DBHC_SSP_ENABLE_HEXAHEDRAL=OFF -DBHC_SSP_ENABLE_ANALYTIC=OFF
+
+      - name: Build bellhopcuda
+        run: cmake --build build -j"$(nproc)" --target bellhopcuda
+
+      - name: Test — error without a GPU
+        run: |
+          mkdir -p /tmp/smoke && cp test/in/DickinsB.env test/in/DickinsB.bty /tmp/smoke/
+          cd /tmp/smoke
+          if "$GITHUB_WORKSPACE/bin/bellhopcuda" -2 DickinsB > log 2>&1; then exit 1; fi
+          cat log
+          grep -q "cudaErrorNoDevice\|cudaErrorInsufficientDriver" log
+
   # macOS (Apple Silicon と Intel)。依存は C++17 + Threads のみ (OpenMP 不使用)。
   build-macos:
     name: build-macos (${{ matrix.arch }})
