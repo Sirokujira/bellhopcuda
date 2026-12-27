@@ -339,16 +339,11 @@ template<bool O3D> bool writeenv(bhcParams<O3D> &params, const char *FileRoot)
         }
 
         GetInternal(params)->FileRoot = FileRoot;
-        LDOFile ENVFile;
+        LDOFile ENVFile(GetInternal(params));
         ENVFile.setStyle(LDOFile::Style::WRITTEN_BY_HAND);
         ENVFile.open(std::string(FileRoot) + ".env");
-        if(!ENVFile.good()) {
-            PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
-            PRTFile << "ENVFile = " << FileRoot << ".env\n";
-            EXTERR(BHC_PROGRAMNAME
-                   " - writeenv: Unable to open the new environmental file");
-        }
         for(auto *m : modules.list()) m->Write(params, ENVFile);
+        ENVFile.close();
 
     } catch(const std::exception &e) {
         EXTWARN("Exception caught in bhc::writeenv(): %s\n", e.what());

@@ -234,9 +234,8 @@ public:
         if(!IsFile(params)) return;
 
         BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);
-        PrintFileEmu &PRTFile         = GetInternal(params)->PRTFile;
 
-        LDOFile BDRYFile;
+        LDOFile BDRYFile(GetInternal(params));
         int32_t NPts;
         if constexpr(O3D)
             NPts = bdinfotb->NPts.x * bdinfotb->NPts.y;
@@ -245,11 +244,6 @@ public:
         BDRYFile.setStyle(
             NPts <= 10 ? LDOFile::Style::WRITTEN_BY_HAND : LDOFile::Style::MATLAB_OUTPUT);
         BDRYFile.open(GetInternal(params)->FileRoot + "." + s_atibty);
-        if(!BDRYFile.good()) {
-            PRTFile << s_ATIBTY << "File = " << GetInternal(params)->FileRoot << "."
-                    << s_atibty << "\n";
-            EXTERR("Read%s: Unable to open new %s file", s_ATIBTY, s_altimetrybathymetry);
-        }
 
         BDRYFile << std::string(bdinfotb->type, 2);
         BDRYFile.write("! " BHC_PROGRAMNAME "- ");
@@ -320,6 +314,7 @@ public:
                 BDRYFile << '\n';
             }
         }
+        BDRYFile.close();
     }
 
     void ExtSetup(

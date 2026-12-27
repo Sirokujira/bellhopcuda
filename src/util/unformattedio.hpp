@@ -41,7 +41,27 @@ public:
         }
     }
 
-    void open(const std::string &path) { ostr.open(path, std::ios::binary); }
+    void open(const std::string &path)
+    {
+        _path = path;
+        ostr.open(path, std::ios::binary);
+        if(!good()) {
+            ExternalError(_internal, "Unable to open %s for writing", path.c_str());
+        }
+    }
+
+    /**
+     * Must be called when done writing, to report errors such as a full disk. The
+     * destructor only closes the file if this was not reached due to another error.
+     */
+    void close()
+    {
+        FinishRecord();
+        ostr.close();
+        if(!ostr.good()) {
+            ExternalError(_internal, "Failed to write to %s", _path.c_str());
+        }
+    }
 
     bool good() { return ostr.good() && ostr.is_open(); }
 
@@ -87,6 +107,7 @@ private:
     }
 
     bhcInternal *_internal;
+    std::string _path;
     std::ofstream ostr;
     int64_t recstart;
     int64_t recl;
@@ -106,7 +127,13 @@ public:
         }
     }
 
-    void open(const std::string &path) { istr.open(path, std::ios::binary); }
+    void open(const std::string &path)
+    {
+        istr.open(path, std::ios::binary);
+        if(!good()) {
+            ExternalError(_internal, "Failed to open UnformattedIFile %s", path.c_str());
+        }
+    }
 
     bool good() { return istr.good() && istr.is_open(); }
 
@@ -114,11 +141,16 @@ public:
     {
         FinishRecord();
         recused = 0;
+        recl    = 0;
         istr.read((char *)&recl, 4);
         auto g = istr.tellg();
         istr.seekg(recl, istr.cur);
-        uint32_t recl_copy;
+        uint32_t recl_copy = 0;
         istr.read((char *)&recl_copy, 4);
+        if(!istr.good()) {
+            recl = 0;
+            ExternalError(_internal, "Unexpected end of file in UnformattedIFile!");
+        }
         istr.seekg(g);
         if(recl != recl_copy) {
             ExternalError(

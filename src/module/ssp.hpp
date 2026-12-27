@@ -187,8 +187,7 @@ public:
 
     virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
     {
-        SSPStructure *ssp     = params.ssp;
-        PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
+        SSPStructure *ssp = params.ssp;
 
         ENVFile << 0 << FL(0.0) << params.Bdry->Bot.hs.Depth;
         ENVFile.write("! NPts (ignored), Sigma (ignored), bot depth\n");
@@ -232,15 +231,11 @@ public:
 
         if(ssp->Type == 'Q') {
             // write out extra SSP data for 2D
-            LDOFile SSPFile;
+            LDOFile SSPFile(GetInternal(params));
             SSPFile.setStyle(
                 ssp->NPts * ssp->Nr <= 50 ? LDOFile::Style::WRITTEN_BY_HAND
                                           : LDOFile::Style::MATLAB_OUTPUT);
             SSPFile.open(GetInternal(params)->FileRoot + ".ssp");
-            if(!SSPFile.good()) {
-                PRTFile << "SSPFile = " << GetInternal(params)->FileRoot << ".ssp\n";
-                EXTERR("ReadSSP: Unable to open new quad SSP file");
-            }
             SSPFile << ssp->Nr;
             SSPFile.write("! " BHC_PROGRAMNAME "- quad SSP file for ");
             SSPFile.write(params.Title);
@@ -248,15 +243,12 @@ public:
             SSPFile.writescale(ssp->Seg.r, ssp->Nr, RL(0.001));
             SSPFile << '\n';
             SSPFile.write(ssp->cMat, ssp->NPts, ssp->Nr);
+            SSPFile.close();
         } else if(ssp->Type == 'H') {
             // write out extra SSP data for 3D
-            LDOFile SSPFile;
+            LDOFile SSPFile(GetInternal(params));
             SSPFile.setStyle(LDOFile::Style::MATLAB_OUTPUT);
             SSPFile.open(GetInternal(params)->FileRoot + ".ssp");
-            if(!SSPFile.good()) {
-                PRTFile << "SSPFile = " << GetInternal(params)->FileRoot << ".ssp\n";
-                EXTERR("ReadSSP: Unable to open new hexahedral SSP file");
-            }
 
             SSPFile << ssp->Nx;
             SSPFile.write("! " BHC_PROGRAMNAME "- hexahedral SSP file for ");
@@ -281,6 +273,7 @@ public:
                     SSPFile << '\n';
                 }
             }
+            SSPFile.close();
         }
     }
 

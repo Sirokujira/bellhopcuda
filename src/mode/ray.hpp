@@ -137,13 +137,14 @@ public:
         const bhcParams<O3D> &params, const bhcOutputs<O3D, R3D> &outputs) const override
     {
         RayInfo<O3D, R3D> *rayinfo = outputs.rayinfo;
-        LDOFile RAYFile;
+        LDOFile RAYFile(GetInternal(params));
         OpenRAYFile(RAYFile, GetInternal(params)->FileRoot, params);
         for(int r = 0; r < rayinfo->NRays; ++r) {
             const RayResult<O3D, R3D> *res = &rayinfo->results[r];
             if(res->ray == nullptr) continue;
             WriteRay(RAYFile, res);
         }
+        RAYFile.close();
     }
 
     virtual void Readout(

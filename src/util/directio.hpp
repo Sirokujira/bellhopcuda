@@ -39,12 +39,7 @@ public:
     ~DirectOFile()
     {
         if(!ostr.is_open()) return;
-        // End of highest record may not have been filled up, causing the file
-        // length to be too short, if only part of it was written
-        if(bytesWrittenHighestRecord < recl) {
-            ostr.seekp((highestRecord + 1) * recl - 1);
-            ostr.put('\0');
-        }
+        FinishFile();
         ostr.close();
     }
 
@@ -53,8 +48,25 @@ public:
      */
     void open(const std::string &path, size_t LRecl)
     {
-        recl = LRecl;
+        recl  = LRecl;
+        _path = path;
         ostr.open(path, std::ios::binary);
+        if(!good()) {
+            ExternalError(_internal, "Unable to open %s for writing", path.c_str());
+        }
+    }
+
+    /**
+     * Must be called when done writing, to report errors such as a full disk. The
+     * destructor only closes the file if this was not reached due to another error.
+     */
+    void close()
+    {
+        FinishFile();
+        ostr.close();
+        if(!ostr.good()) {
+            ExternalError(_internal, "Failed to write to %s", _path.c_str());
+        }
     }
 
     bool good() { return ostr.good() && ostr.is_open(); }
@@ -89,7 +101,18 @@ public:
     }
 
 private:
+    void FinishFile()
+    {
+        // End of highest record may not have been filled up, causing the file
+        // length to be too short, if only part of it was written
+        if(bytesWrittenHighestRecord < recl) {
+            ostr.seekp((highestRecord + 1) * recl - 1);
+            ostr.put('\0');
+        }
+    }
+
     bhcInternal *_internal;
+    std::string _path;
     std::ofstream ostr;
     size_t recl;
     size_t record;

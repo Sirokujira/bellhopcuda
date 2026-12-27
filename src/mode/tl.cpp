@@ -56,7 +56,6 @@ template<bool O3D> inline void WriteHeader(
 
     std::string FileName = GetInternal(params)->FileRoot + ".shd";
     SHDFile.open(FileName, LRecl);
-    if(!SHDFile.good()) { EXTERR("Could not open SHDFile: %s", FileName.c_str()); }
     LRecl /= 4;
     SHDFile.rec(0);
     DOFWRITE(SHDFile, &LRecl, 4);
@@ -245,6 +244,7 @@ template<bool O3D, bool R3D> void WriteOutTL(
             }
         }
     }
+    SHDFile.close();
 }
 
 #if BHC_ENABLE_2D
@@ -301,6 +301,13 @@ template<bool O3D, bool R3D> void ReadOutTL(
                 "Ntheta, NSx, or NSy in SHDFile being loaded are not 1, must be for 2D");
         }
     }
+
+    CheckCount(params, "receiver bearings", Pos->Ntheta, 1);
+    CheckCount(params, "source x-coordinates", Pos->NSx, 1);
+    CheckCount(params, "source y-coordinates", Pos->NSy, 1);
+    CheckCount(params, "source z-coordinates", Pos->NSz, 1);
+    CheckCount(params, "receiver z-coordinates", Pos->NRz, 1);
+    CheckCount(params, "receiver r-coordinates", Pos->NRr, 1);
 
     trackallocate(params, "Frequencies", freqinfo->freqVec, freqinfo->Nfreq);
     trackallocate(params, "receiver bearings", Pos->theta, Pos->Ntheta);

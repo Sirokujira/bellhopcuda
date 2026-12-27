@@ -80,18 +80,12 @@ public:
 
     virtual void Write(bhcParams<O3D> &params, LDOFile &) const
     {
-        PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
-        SBPInfo *sbp          = params.sbp;
+        SBPInfo *sbp = params.sbp;
         if(sbp->SBPFlag != '*') return;
 
-        LDOFile SBPFile;
+        LDOFile SBPFile(GetInternal(params));
         SBPFile.setStyle(LDOFile::Style::WRITTEN_BY_HAND);
         SBPFile.open(GetInternal(params)->FileRoot + ".sbp");
-        if(!SBPFile.good()) {
-            PRTFile << "SBPFile = " << GetInternal(params)->FileRoot << ".sbp\n";
-            EXTERR(BHC_PROGRAMNAME
-                   "-WritePat: Unable to open new source beampattern file");
-        }
 
         SBPFile << sbp->NSBPPts;
         SBPFile.write("! " BHC_PROGRAMNAME "- Source Beam Pattern file for ");
@@ -107,6 +101,7 @@ public:
             real dB = level > RL(0.0) ? FL(20.0) * STD::log10(level) : RL(-1000.0);
             SBPFile << sbp->SrcBmPat[2 * i] << dB << '\n';
         }
+        SBPFile.close();
     }
 
     void ExtSetup(bhcParams<O3D> &params, int32_t NSBPPts) const

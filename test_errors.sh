@@ -60,6 +60,7 @@ expect 1 "invalid" -2 --gpu=99999999999 MunkB_OneBeam
 expect 1 "Must provide" -2 --writeenv= MunkB_OneBeam
 expect 1 "" -2 does_not_exist
 expect 0 "" -2 --writeenv=copy MunkB_OneBeam
+expect 1 "Unable to open" -2 --writeenv=no_dir/copy MunkB_OneBeam
 [ -s copy.env ] || { echo "FAIL --writeenv: no file"; failed=$((failed + 1)); }
 
 bad test_trc trc 1 "-5" -2 "must be at least 2"
@@ -68,6 +69,23 @@ bad test_pat sbp 1 "-5" -2 "must be at least 2"
 bad DickinsB bty 2 "2147483647" -2 "exceeds limit"
 bad DickinsB bty 2 "-1" -2 "must be at least 1"
 bad MunkB_ray_rot ssp 1 "-2147483648" -2 "must be at least 2"
+
+# Output files which can't be opened, or can't be written to because the disk is full
+for t in ray:R shd:C arr:A arr:a; do
+    ext=${t%:*}
+    rm -rf x.*
+    cp "$in/test_trc.trc" x.trc
+    sed -e "s/'CG RR '/'${t#*:}G RR '/" -e "s/^51  /3  /;s/^21  /3  /" "$in/test_trc.env" > x.env
+    expect 0 "" -2 --mem=100M x
+    [ -s "x.$ext" ] || { echo "FAIL $t: no output"; failed=$((failed + 1)); }
+    rm -f "x.$ext"
+    mkdir "x.$ext"
+    expect 1 "Unable to open x.$ext for writing" -2 --mem=100M x
+    rmdir "x.$ext"
+    [ -c /dev/full ] || continue
+    ln -s /dev/full "x.$ext"
+    expect 1 "Failed to write to x.$ext" -2 --mem=100M x
+done
 
 if [ $failed -ne 0 ]; then
     echo "$failed failed"
