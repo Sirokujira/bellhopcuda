@@ -96,8 +96,6 @@ public:
     }
     virtual void Validate(bhcParams<O3D> &params) const override
     {
-        PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
-
         // Copy values back to TopOpt in case the user modified the other ones
         params.Bdry->Top.hs.Opt[0] = params.ssp->Type;
         params.Bdry->Top.hs.Opt[1] = params.Bdry->Top.hs.bc;
@@ -111,28 +109,9 @@ public:
         case 'C': break;
         case 'P': break;
         case 'S': break;
-        case 'Q': {
-            if(GetInternal(params)->noEnvFil) { break; }
-            // LP: This just checks for existence, moved actual open for reading
-            // to InitQuad.
-            std::ifstream SSPFile;
-            SSPFile.open(GetInternal(params)->FileRoot + ".ssp");
-            if(!SSPFile.good()) {
-                PRTFile << "SSPFile = " << GetInternal(params)->FileRoot << ".ssp\n";
-                EXTERR(BHC_PROGRAMNAME " - ReadEnvironment: Unable to open the SSP file");
-            }
-        } break;
-        case 'H': {
-            if(GetInternal(params)->noEnvFil) { break; }
-            // LP: This just checks for existence, moved actual open for reading
-            // to InitHexahedral.
-            std::ifstream SSPFile;
-            SSPFile.open(GetInternal(params)->FileRoot + ".ssp");
-            if(!SSPFile.good()) {
-                PRTFile << "SSPFile = " << GetInternal(params)->FileRoot << ".ssp\n";
-                EXTERR(BHC_PROGRAMNAME " - ReadEnvironment: Unable to open the SSP file");
-            }
-        } break;
+        // LP: The existence of the .ssp file for these is checked when reading it.
+        case 'Q': break;
+        case 'H': break;
         case 'A': break;
         default: EXTERR("ReadEnvironment: Unknown option for SSP approximation");
         }

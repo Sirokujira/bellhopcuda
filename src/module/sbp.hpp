@@ -97,13 +97,20 @@ public:
         SBPFile.write(params.Title);
         SBPFile << '\n';
         for(int32_t i = 0; i < sbp->NSBPPts; ++i) {
-            real dB = FL(20.0) * STD::log10(sbp->SrcBmPat[2 * i + 1]);
+            real level = sbp->SrcBmPat[2 * i + 1];
+            if(level < RL(0.0)) {
+                EXTERR(BHC_PROGRAMNAME "-WritePat: Negative source beam pattern levels "
+                                       "cannot be written in dB");
+            }
+            // Zero would be -inf dB, which cannot be read back in
+            real dB = level > RL(0.0) ? FL(20.0) * STD::log10(level) : RL(-1000.0);
             SBPFile << sbp->SrcBmPat[2 * i] << dB << '\n';
         }
     }
 
     void ExtSetup(bhcParams<O3D> &params, int32_t NSBPPts) const
     {
+        params.sbp->SBPFlag = '*';
         params.sbp->NSBPPts = NSBPPts;
         trackallocate(params, Description, params.sbp->SrcBmPat, params.sbp->NSBPPts * 2);
     }

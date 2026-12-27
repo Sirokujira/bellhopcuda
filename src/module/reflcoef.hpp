@@ -115,7 +115,9 @@ public:
     {
         ReflectionInfoTopBot *refltb = GetReflTopBot(params);
         GetModeFlag(params)          = 'F';
-        refltb->NPts                 = NPts;
+        // This is what the simulation uses, and it overrides the option letter
+        GetBC(params) = 'F';
+        refltb->NPts  = NPts;
         trackallocate(params, "reflection coefficients", refltb->r, refltb->NPts);
     }
 
@@ -186,6 +188,13 @@ private:
             return params.Bdry->Top.hs.Opt[1];
         else
             return params.Bdry->Bot.hs.Opt[0];
+    }
+    char &GetBC(bhcParams<O3D> &params) const
+    {
+        if constexpr(ISTOP)
+            return params.Bdry->Top.hs.bc;
+        else
+            return params.Bdry->Bot.hs.bc;
     }
     bool IsFile(bhcParams<O3D> &params) const { return GetModeFlag(params) == 'F'; }
     constexpr static const char *s_topbottom = ISTOP ? "top   " : "bottom";

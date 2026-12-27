@@ -295,10 +295,18 @@ public:
                 }
             }
         } else {
-            BDRYFile << bdinfotb->NPts - 2;
+            // Don't write the points at +/- infinity which are added when reading the
+            // file. If the user set up the boundary, there normally aren't any.
+            int32_t first = 0, last = bdinfotb->NPts - 1;
+            if(bdinfotb->NPts > 2) {
+                const real big = BDRYBIG * RL(0.999); // allow for rounding in km <-> m
+                if(bdinfotb->bd[first].x.x < -big) ++first;
+                if(bdinfotb->bd[last].x.x > big) --last;
+            }
+            BDRYFile << last - first + 1;
             BDRYFile.write("! NPts\n");
 
-            for(int32_t ii = 1; ii < bdinfotb->NPts - 1; ++ii) {
+            for(int32_t ii = first; ii <= last; ++ii) {
                 BDRYFile << bdinfotb->bd[ii].x.x * RL(0.001) << bdinfotb->bd[ii].x.y;
                 if(bdinfotb->type[1] == 'L') {
                     BDRYFile << bdinfotb->bd[ii].hs.alphaR;

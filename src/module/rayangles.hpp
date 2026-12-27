@@ -163,8 +163,10 @@ public:
         AngleInfo &a          = GetAngle(params);
         if(a.n <= 0) { EXTERR("%s number of beams = %d is invalid", FuncName, a.n); }
 
+        bool replaced = false;
         if constexpr(BEARING) {
             if(GetInternal(params)->dim == 4 && !IsRayRun(params.Beam)) {
+                replaced = true;
                 // Nx2D CASE: beams must lie on rcvr radials--- replace beta with theta
                 PRTFile
                     << "\nReplacing beam take-off angles, beta, with receiver bearing "
@@ -182,6 +184,13 @@ public:
         }
 
         if(a.inDegrees) {
+            if(!replaced) {
+                // Already done if read from a file. If the user set up the angles, a
+                // duplicate beam would be counted twice.
+                [[maybe_unused]] bool dummy;
+                CheckFix360Sweep(a.angles, a.n, dummy);
+                if(a.iSingle > a.n) a.iSingle = 1; // same direction as the removed one
+            }
             // convert to radians
             for(int32_t i = 0; i < a.n; ++i) a.angles[i] *= DegRad;
             a.inDegrees = false;
