@@ -77,8 +77,8 @@ public:
         trackdeallocate(params, arrinfo->NArr);
         trackdeallocate(params, arrinfo->MaxNPerSource);
         arrinfo->AllowMerging = GetInternal(params)->numThreads == 1;
-        size_t nSrcs = (size_t)params.Pos->NSx * params.Pos->NSy * params.Pos->NSz;
-        size_t nSrcsRcvrs     = nSrcs * params.Pos->Ntheta * params.Pos->NRr
+        size_t nSrcs      = (size_t)params.Pos->NSx * params.Pos->NSy * params.Pos->NSz;
+        size_t nSrcsRcvrs = nSrcs * params.Pos->Ntheta * params.Pos->NRr
             * params.Pos->NRz_per_range;
         int64_t remainingMemory = GetInternal(params)->maxMemory
             - GetInternal(params)->usedMemory;
@@ -87,8 +87,8 @@ public:
         if(IsAlsoEigenraysRun(params.Beam)) { remainingMemory -= remainingMemory / 2; }
         remainingMemory -= 32 * 3; // Possible padding used for the three arrays
         remainingMemory  = std::max(remainingMemory, (int64_t)0);
-        arrinfo->MaxNArr = (int32_t)std::min<int32_t>(
-            remainingMemory / (nSrcsRcvrs * sizeof(Arrival)), (size_t)0x7FFFFFFF);
+        arrinfo->MaxNArr = (int32_t)std::min(
+            (size_t)remainingMemory / (nSrcsRcvrs * sizeof(Arrival)), (size_t)0x7FFFFFFF);
         if(arrinfo->MaxNArr == 0) {
             EXTERR("Insufficient memory to allocate arrivals");
         } else if(arrinfo->MaxNArr < 10) {

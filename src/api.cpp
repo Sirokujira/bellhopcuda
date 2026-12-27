@@ -381,6 +381,17 @@ template<bool O3D, bool R3D> inline mode::ModeModule<O3D, R3D> *GetMode(
     }
 }
 
+/**
+ * Free the results of any previous run, including for other run types. Some modes use
+ * most of the memory which is available, so this must be done before allocating.
+ */
+template<bool O3D, bool R3D> inline void FreeOutputs(
+    bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
+{
+    mode::ModesList<O3D, R3D> modes;
+    for(auto *m : modes.list()) m->Finalize(params, outputs);
+}
+
 template<bool O3D, bool R3D> bool run(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
@@ -392,6 +403,7 @@ template<bool O3D, bool R3D> bool run(
         for(auto *m : modules.list()) m->Validate(params);
         for(auto *m : modules.list()) m->Preprocess(params);
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
+        FreeOutputs(params, outputs);
         mo->Preprocess(params, outputs);
         sw.tock("Preprocess");
 
@@ -506,6 +518,7 @@ template<bool O3D, bool R3D> bool readout(
     try {
         if(FileRoot == nullptr) { FileRoot = GetInternal(params)->FileRoot.c_str(); }
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
+        FreeOutputs(params, outputs);
         mo->Readout(params, outputs, FileRoot);
         module::ModulesList<O3D> modules;
         for(auto *m : modules.list()) m->Validate(params);

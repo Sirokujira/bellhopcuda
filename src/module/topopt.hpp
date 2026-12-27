@@ -59,6 +59,7 @@ public:
         case 'B':
             LIST(ENVFile);
             ENVFile.Read(atten->NBioLayers);
+            CheckNBioLayers(params);
             for(int32_t iBio = 0; iBio < atten->NBioLayers; ++iBio) {
                 LIST(ENVFile);
                 ENVFile.Read(atten->bio[iBio].z1);
@@ -86,6 +87,24 @@ public:
         ENVFile.write("), top bc (");
         BoundaryCond<O3D, true>::WriteBCTag(params.Bdry->Top.hs.Opt[1], ENVFile);
         ENVFile.write("), atten units, add vol atten, altimetry, dev mode / broadband\n");
+
+        const AttenInfo *atten = params.atten;
+        switch(params.Bdry->Top.hs.Opt[3]) {
+        case 'F':
+            ENVFile << atten->t << atten->Salinity << atten->pH << atten->z_bar;
+            ENVFile.write("! T (degrees C), Salinity (psu), pH, z_bar (m)\n");
+            break;
+        case 'B':
+            ENVFile << atten->NBioLayers;
+            ENVFile.write("! NBioLayers\n");
+            for(int32_t iBio = 0; iBio < atten->NBioLayers; ++iBio) {
+                ENVFile << atten->bio[iBio].z1 << atten->bio[iBio].z2;
+                ENVFile << atten->bio[iBio].f0 << atten->bio[iBio].q;
+                ENVFile << atten->bio[iBio].a0;
+                if(iBio == 0) ENVFile.write("! z1 (m), z2 (m), f0 (Hz), Q, a0");
+                ENVFile << '\n';
+            }
+        }
     }
     virtual void SetupPost(bhcParams<O3D> &params) const override
     {
@@ -133,7 +152,7 @@ public:
         switch(params.ssp->AttenUnit[1]) {
         case 'T': break;
         case 'F': break;
-        case 'B': break;
+        case 'B': CheckNBioLayers(params); break;
         case ' ': break;
         default: EXTERR("ReadEnvironment: Unknown top option letter in fourth position");
         }
@@ -196,7 +215,7 @@ public:
             PRTFile << " T = " << std::setw(11) << atten->t
                     << "degrees   S = " << std::setw(11) << atten->Salinity
                     << " psu   pH = " << std::setw(11) << atten->pH
-                    << " z_bar = " << std::setw(11) << " m\n";
+                    << " z_bar = " << std::setw(11) << atten->z_bar << " m\n";
             break;
         case 'B':
             PRTFile << "    Biological attenuation\n";
@@ -219,6 +238,16 @@ public:
 
         if(params.Bdry->Top.hs.Opt[5] == 'I') {
             PRTFile << "    Development options enabled\n";
+        }
+    }
+
+private:
+    void CheckNBioLayers(bhcParams<O3D> &params) const
+    {
+        if(params.atten->NBioLayers < 0 || params.atten->NBioLayers > MaxBioLayers) {
+            EXTERR(
+                "Number of biological layers = %d, must be 0 to %d",
+                params.atten->NBioLayers, MaxBioLayers);
         }
     }
 };

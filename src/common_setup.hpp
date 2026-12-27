@@ -193,6 +193,9 @@ template<bool O3D, typename T> inline void trackallocate(
     checkCudaErrors(cudaMallocManaged(&ptr2, s2));
 #else
     ptr2 = (uint64_t *)malloc(s2);
+    if(ptr2 == nullptr) {
+        EXTERR("Could not allocate %" PRIu64 " bytes for %s", s2, description);
+    }
 #endif
     *ptr2 = s2;
     GetInternal(params)->usedMemory += s2;
