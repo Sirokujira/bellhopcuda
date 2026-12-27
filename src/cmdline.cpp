@@ -19,12 +19,32 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include "common_setup.hpp"
 
 static bhc::bhcInit init;
+static std::string writeenvRoot;
+
+/// Returns false if the value is not an unsigned integer, or too large
+static bool ParseUnsigned(const std::string &value, unsigned long long max, size_t &out)
+{
+    if(!bhc::isInt(value, false)) return false;
+    try {
+        unsigned long long v = std::stoull(value);
+        if(v > max) return false;
+        out = (size_t)v;
+    } catch(const std::exception &) {
+        return false;
+    }
+    return true;
+}
 
 template<bool O3D, bool R3D> int mainmain()
 {
     bhc::bhcParams<O3D> params;
     bhc::bhcOutputs<O3D, R3D> outputs;
     if(!bhc::setup<O3D, R3D>(init, params, outputs)) return 1;
+    if(!writeenvRoot.empty()) {
+        bool ok = bhc::writeenv<O3D>(params, writeenvRoot.c_str());
+        bhc::finalize<O3D, R3D>(params, outputs);
+        return ok ? 0 : 1;
+    }
     bhc::extsetup_blocking(params, true);
     if(!bhc::run<O3D, R3D>(params, outputs)) return 1;
     if(!bhc::writeout<O3D, R3D>(params, outputs, nullptr)) return 1;
@@ -116,13 +136,14 @@ int main(int argc, char **argv)
                 std::string key   = s.substr(0, equalspos);
                 std::string value = s.substr(equalspos + 1);
                 if(key == "-gpu" || key == "-device") {
-                    if(!bhc::isInt(value, false)) {
+                    size_t gpuIndex;
+                    if(!ParseUnsigned(value, 0x7FFFFFFF, gpuIndex)) {
                         std::cout << "Value \"" << value
                                   << "\" for --gpu argument is invalid, try " << argv[0]
                                   << " --help\n";
                         return 1;
                     }
-                    init.gpuIndex = std::stoi(value);
+                    init.gpuIndex = (int)gpuIndex;
                 } else if(key == "-mem" || key == "-memory") {
                     size_t multiplier = 1u;
                     size_t base       = 1000u;
@@ -143,13 +164,22 @@ int main(int argc, char **argv)
                         multiplier = base * base * base;
                         value      = value.substr(0, value.length() - 1);
                     }
-                    if(!bhc::isInt(value, false) || (base == 1024u && multiplier == 1u)) {
+                    size_t mem;
+                    if(!ParseUnsigned(value, SIZE_MAX / multiplier, mem)
+                       || (base == 1024u && multiplier == 1u)) {
                         std::cout << "Value \"" << value
                                   << "\" for --memory argument is invalid, try "
                                   << argv[0] << " --help\n";
                         return 1;
                     }
-                    init.maxMemory = multiplier * std::stoi(value);
+                    init.maxMemory = multiplier * mem;
+                } else if(key == "-writeenv") {
+                    if(value.empty()) {
+                        std::cout << "Must provide FileRoot for --writeenv, try "
+                                  << argv[0] << " --help\n";
+                        return 1;
+                    }
+                    writeenvRoot = value;
                 } else {
                     std::cout << "Unknown command-line option \"-" << key << "=" << value
                               << "\", try " << argv[0] << " --help\n";

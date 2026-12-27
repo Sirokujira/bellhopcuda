@@ -125,6 +125,7 @@ public:
             }
             LIST(SSPFile);
             SSPFile.Read(ssp->Nr);
+            CheckCount(params, "quad SSP ranges", ssp->Nr, 2);
 
             AllocateArrays(params);
 
@@ -149,6 +150,7 @@ public:
             // x coordinates
             LIST(SSPFile);
             SSPFile.Read(ssp->Nx);
+            CheckCount(params, "hexahedral SSP x coordinates", ssp->Nx, 2);
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.x, ssp->Nx);
             LIST(SSPFile);
             SSPFile.Read(ssp->Seg.x, ssp->Nx);
@@ -156,6 +158,7 @@ public:
             // y coordinates
             LIST(SSPFile);
             SSPFile.Read(ssp->Ny);
+            CheckCount(params, "hexahedral SSP y coordinates", ssp->Ny, 2);
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.y, ssp->Ny);
             LIST(SSPFile);
             SSPFile.Read(ssp->Seg.y, ssp->Ny);
@@ -163,6 +166,7 @@ public:
             // z coordinates
             LIST(SSPFile);
             SSPFile.Read(ssp->Nz);
+            CheckCount(params, "hexahedral SSP z coordinates", ssp->Nz, 2);
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.z, ssp->Nz);
             LIST(SSPFile);
             SSPFile.Read(ssp->Seg.z, ssp->Nz);
@@ -613,17 +617,26 @@ private:
         SSPStructure *ssp = params.ssp;
         if(ssp->Type == 'Q') {
             // quad
-            trackallocate(params, "quad SSP", ssp->cMat, ssp->NPts * ssp->Nr);
+            CheckCount(params, "quad SSP depths", ssp->NPts, 2);
+            CheckCount(params, "quad SSP ranges", ssp->Nr, 2);
+            CheckTotalCount(params, "quad SSP values", ssp->NPts, ssp->Nr);
+            trackallocate(params, "quad SSP", ssp->cMat, (size_t)ssp->NPts * ssp->Nr);
             trackallocate(
-                params, "quad SSP derivatives", ssp->czMat, (ssp->NPts - 1) * ssp->Nr);
+                params, "quad SSP derivatives", ssp->czMat,
+                (size_t)(ssp->NPts - 1) * ssp->Nr);
             trackallocate(params, "quad SSP ranges", ssp->Seg.r, ssp->Nr);
         } else if(ssp->Type == 'H') {
             // hexahedral
+            CheckCount(params, "hexahedral SSP x coordinates", ssp->Nx, 2);
+            CheckCount(params, "hexahedral SSP y coordinates", ssp->Ny, 2);
+            CheckCount(params, "hexahedral SSP z coordinates", ssp->Nz, 2);
+            CheckTotalCount(params, "hexahedral SSP values", ssp->Nx, ssp->Ny, ssp->Nz);
             trackallocate(
-                params, "hexahedral SSP values", ssp->cMat, ssp->Nx * ssp->Ny * ssp->Nz);
+                params, "hexahedral SSP values", ssp->cMat,
+                (size_t)ssp->Nx * ssp->Ny * ssp->Nz);
             trackallocate(
                 params, "hexahedral SSP derivatives", ssp->czMat,
-                ssp->Nx * ssp->Ny * (ssp->Nz - 1));
+                (size_t)ssp->Nx * ssp->Ny * (ssp->Nz - 1));
         }
     }
 };

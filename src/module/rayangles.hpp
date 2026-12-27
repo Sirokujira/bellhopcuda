@@ -80,6 +80,7 @@ public:
                 // option to trace a single beam
                 ENVFile.Read(a.iSingle);
             }
+            CheckCount(params, FuncName, a.n, 0);
             if(a.n == 0) EstimateNumAngles(params);
             trackallocate(params, FuncName, a.angles, bhc::max(3, a.n));
 

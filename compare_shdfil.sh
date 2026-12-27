@@ -22,8 +22,8 @@ if [ -z "$1" ]; then
     exit 1
 fi
 
-cxxfile="temp/cxx/$1.shd"
-forfile="temp/FORTRAN/$1.shd"
+cxxfile="test/cxx1/$1.shd"
+forfile="test/FORTRAN/$1.shd"
 xxdopts="-e"
 
 compare () {

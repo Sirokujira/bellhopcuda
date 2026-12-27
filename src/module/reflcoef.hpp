@@ -67,6 +67,7 @@ public:
         }
         LIST(xRCFile);
         xRCFile.Read(refltb->NPts);
+        CheckCount(params, s_points, refltb->NPts, 2);
         trackallocate(params, "reflection coefficients", refltb->r, refltb->NPts);
 
         LIST(xRCFile);
@@ -134,6 +135,7 @@ public:
         if(!IsFile(params)) return;
         ReflectionInfoTopBot *refltb = GetReflTopBot(params);
 
+        CheckCount(params, s_points, refltb->NPts, 2);
         if(!monotonic(
                &refltb->r[0].theta, refltb->NPts, sizeof(ReflectionCoef) / sizeof(real),
                0)) {
@@ -199,6 +201,7 @@ private:
     bool IsFile(bhcParams<O3D> &params) const { return GetModeFlag(params) == 'F'; }
     constexpr static const char *s_topbottom = ISTOP ? "top   " : "bottom";
     constexpr static const char *s_TopBottom = ISTOP ? "Top" : "Bottom";
+    constexpr static const char *s_points    = "reflection coefficient points";
     constexpr static const char *s_extension = ISTOP ? ".trc" : ".brc";
     constexpr static const char *s_RC        = ISTOP ? "TRC" : "BRC";
 };

@@ -197,12 +197,28 @@ template<bool O3D, bool R3D> bool setup(
     try {
         params.internal = new bhcInternal(init, O3D, R3D);
 
+        // Do this before anything can fail, so finalize() can always be called
+        params.Bdry         = nullptr;
+        params.bdinfo       = nullptr;
+        params.refl         = nullptr;
+        params.ssp          = nullptr;
+        params.atten        = nullptr;
+        params.Pos          = nullptr;
+        params.Angles       = nullptr;
+        params.freqinfo     = nullptr;
+        params.Beam         = nullptr;
+        params.sbp          = nullptr;
+        outputs.rayinfo     = nullptr;
+        outputs.eigen       = nullptr;
+        outputs.arrinfo     = nullptr;
+        outputs.uAllSources = nullptr;
+
         Stopwatch sw(GetInternal(params));
         sw.tick();
 
         if(GetInternal(params)->maxMemory < 8000000u) {
             EXTERR(
-                "%d bytes is an unreasonably small amount of memory to "
+                "%zu bytes is an unreasonably small amount of memory to "
                 "ask " BHC_PROGRAMNAME " to limit itself to",
                 GetInternal(params)->maxMemory);
         }
@@ -211,19 +227,6 @@ template<bool O3D, bool R3D> bool setup(
 #endif
 
         // Allocate main structs
-        params.Bdry     = nullptr;
-        params.bdinfo   = nullptr;
-        params.refl     = nullptr;
-        params.ssp      = nullptr;
-        params.atten    = nullptr;
-        params.Pos      = nullptr;
-        params.Angles   = nullptr;
-        params.freqinfo = nullptr;
-        params.Beam     = nullptr;
-        params.sbp      = nullptr;
-        outputs.rayinfo = nullptr;
-        outputs.eigen   = nullptr;
-        outputs.arrinfo = nullptr;
         trackallocate(params, "data structures", params.Bdry);
         trackallocate(params, "data structures", params.bdinfo);
         trackallocate(params, "data structures", params.refl);
@@ -547,10 +550,14 @@ template BHC_API bool readout<true, true>(
 template<bool O3D, bool R3D> void finalize(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
-    module::ModulesList<O3D> modules;
-    mode::ModesList<O3D, R3D> modes;
-    for(auto *m : modules.list()) m->Finalize(params);
-    for(auto *m : modes.list()) m->Finalize(params, outputs);
+    // The modules can only be used if setup() got as far as allocating all the structs.
+    // This is the last one.
+    if(outputs.arrinfo != nullptr) {
+        module::ModulesList<O3D> modules;
+        mode::ModesList<O3D, R3D> modes;
+        for(auto *m : modules.list()) m->Finalize(params);
+        for(auto *m : modes.list()) m->Finalize(params, outputs);
+    }
 
     trackdeallocate(params, params.Bdry);
     trackdeallocate(params, params.bdinfo);

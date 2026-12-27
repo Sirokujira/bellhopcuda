@@ -69,7 +69,8 @@ public:
 
         LIST(SBPFile);
         SBPFile.Read(sbp->NSBPPts);
-        trackallocate(params, Description, sbp->SrcBmPat, sbp->NSBPPts * 2);
+        CheckCount(params, s_points, sbp->NSBPPts, 2);
+        trackallocate(params, Description, sbp->SrcBmPat, (size_t)sbp->NSBPPts * 2);
 
         for(int32_t i = 0; i < sbp->NSBPPts; ++i) {
             LIST(SBPFile);
@@ -112,12 +113,14 @@ public:
     {
         params.sbp->SBPFlag = '*';
         params.sbp->NSBPPts = NSBPPts;
-        trackallocate(params, Description, params.sbp->SrcBmPat, params.sbp->NSBPPts * 2);
+        trackallocate(
+            params, Description, params.sbp->SrcBmPat, (size_t)params.sbp->NSBPPts * 2);
     }
 
     virtual void Validate(bhcParams<O3D> &params) const override
     {
         SBPInfo *sbp = params.sbp;
+        CheckCount(params, s_points, sbp->NSBPPts, 2);
         if(!monotonic(sbp->SrcBmPat, sbp->NSBPPts, 2, 0)) {
             EXTERR(BHC_PROGRAMNAME
                    "-ReadPat: Source beam pattern angles are not monotonic");
@@ -166,6 +169,7 @@ public:
 
 private:
     constexpr static const char *Description = "source beam pattern";
+    constexpr static const char *s_points    = "source beam pattern points";
 };
 
 }} // namespace bhc::module

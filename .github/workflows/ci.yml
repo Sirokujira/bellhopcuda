@@ -53,6 +53,9 @@ jobs:
       - name: Test — writeenv / readout round trip
         run: ./test_roundtrip.sh
 
+      - name: Test — error handling
+        run: ./test_errors.sh
+
       - name: Test — library extsetup functions
         run: |
           g++ -std=c++17 -Iinclude -Iglm test/extsetup.cpp bin/libbellhopcxxlib.so \
@@ -130,9 +133,18 @@ jobs:
           "$GITHUB_WORKSPACE/bin/bellhopcxx" DickinsB
           test -s DickinsB.shd
 
-  # macOS (Apple Silicon)。依存は C++17 + Threads のみ (OpenMP 不使用)。
+  # macOS (Apple Silicon と Intel)。依存は C++17 + Threads のみ (OpenMP 不使用)。
   build-macos:
-    runs-on: macos-latest
+    name: build-macos (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: write
@@ -155,10 +167,22 @@ jobs:
           test -s DickinsB.shd
           grep -q "Dickins seamount" DickinsB.prt
 
+      - name: Test — writeenv / readout round trip
+        run: ./test_roundtrip.sh
+
+      - name: Test — error handling
+        run: ./test_errors.sh
+
+      - name: Test — library extsetup functions
+        run: |
+          c++ -std=c++17 -Iinclude -Iglm test/extsetup.cpp bin/libbellhopcxxlib.dylib \
+            -Wl,-rpath,"$PWD/bin" -o /tmp/smoke/extsetup
+          cd /tmp/smoke && ./extsetup
+
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: bellhopcxx-macos-arm64
+          name: bellhopcxx-macos-${{ matrix.arch }}
           path: |
             bin/bellhopcxx
             bin/bellhopcxx2d
@@ -168,19 +192,19 @@ jobs:
 
       - name: Package for release
         if: startsWith(github.ref, 'refs/tags/v')
-        run: tar czf bellhopcxx-macos-arm64.tar.gz -C bin bellhopcxx bellhopcxx2d bellhopcxx3d bellhopcxxnx2d libbellhopcxxlib.dylib
+        run: tar czf bellhopcxx-macos-${{ matrix.arch }}.tar.gz -C bin bellhopcxx bellhopcxx2d bellhopcxx3d bellhopcxxnx2d libbellhopcxxlib.dylib
 
       - name: Attach binaries to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: bellhopcxx-macos-arm64.tar.gz
+          files: bellhopcxx-macos-${{ matrix.arch }}.tar.gz
 
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-logs-macos
+          name: smoke-logs-macos-${{ matrix.arch }}
           path: /tmp/smoke/*.prt
           if-no-files-found: ignore
 

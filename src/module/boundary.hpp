@@ -102,37 +102,37 @@ public:
 
         LIST(BDRYFile);
         BDRYFile.Read(bdinfotb->type, 2);
-        SetupPost(params);
 
         if constexpr(O3D) {
-            real *Globalx = nullptr, *Globaly = nullptr;
-
             // x values
             LIST(BDRYFile);
             BDRYFile.Read(bdinfotb->NPts.x);
-            trackallocate(
-                params, "temp arrays for altimetry/bathymetry", Globalx,
+            CheckCount(params, s_points, bdinfotb->NPts.x, 2);
+            TrackedTempArray<O3D, real> Globalx(
+                params, "temp arrays for altimetry/bathymetry",
                 bhc::max(bdinfotb->NPts.x, 3));
             Globalx[2] = FL(-999.9);
             LIST(BDRYFile);
-            BDRYFile.Read(Globalx, bdinfotb->NPts.x);
-            SubTab(Globalx, bdinfotb->NPts.x);
+            BDRYFile.Read(Globalx.get(), bdinfotb->NPts.x);
+            SubTab(Globalx.get(), bdinfotb->NPts.x);
 
             // y values
             LIST(BDRYFile);
             BDRYFile.Read(bdinfotb->NPts.y);
-            trackallocate(
-                params, "temp arrays for altimetry/bathymetry", Globaly,
+            CheckCount(params, s_points, bdinfotb->NPts.y, 2);
+            TrackedTempArray<O3D, real> Globaly(
+                params, "temp arrays for altimetry/bathymetry",
                 bhc::max(bdinfotb->NPts.y, 3));
             Globaly[2] = FL(-999.9);
             LIST(BDRYFile);
-            BDRYFile.Read(Globaly, bdinfotb->NPts.y);
-            SubTab(Globaly, bdinfotb->NPts.y);
+            BDRYFile.Read(Globaly.get(), bdinfotb->NPts.y);
+            SubTab(Globaly.get(), bdinfotb->NPts.y);
 
             // z values
+            CheckTotalCount(params, s_points, bdinfotb->NPts.x, bdinfotb->NPts.y);
             trackallocate(
                 params, s_altimetrybathymetry, bdinfotb->bd,
-                bdinfotb->NPts.x * bdinfotb->NPts.y);
+                (size_t)bdinfotb->NPts.x * bdinfotb->NPts.y);
 
             for(int32_t iy = 0; iy < bdinfotb->NPts.y; ++iy) {
                 LIST(BDRYFile); // read a row of depths
@@ -143,9 +143,6 @@ public:
                     x.y = Globaly[iy];
                 }
             }
-
-            trackdeallocate(params, Globalx);
-            trackdeallocate(params, Globaly);
 
             int32_t maxProvince = 0;
             int32_t minProvince = 1;
@@ -170,6 +167,7 @@ public:
 
                 LIST(BDRYFile);
                 BDRYFile.Read(bdinfotb->NBotProvinces);
+                CheckCount(params, "bottom provinces", bdinfotb->NBotProvinces, 1);
                 PRTFile << "\n\nProvince geoacoustic properties\n";
                 PRTFile << "Number of bottom provinces = " << bdinfotb->NBotProvinces
                         << "\n";
@@ -200,6 +198,10 @@ public:
         } else {
             LIST(BDRYFile);
             BDRYFile.Read(bdinfotb->NPts);
+            CheckCount(params, s_points, bdinfotb->NPts, 1);
+            if(bdinfotb->NPts > INT32_MAX - 2) {
+                EXTERR("Number of %s exceeds limit", s_points);
+            }
             bdinfotb->NPts += 2; // we'll be extending the s_altimetrybathymetry to
                                  // infinity to the left and right
 
@@ -320,11 +322,6 @@ public:
         }
     }
 
-    virtual void SetupPost(bhcParams<O3D> &params) const override
-    {
-        BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);
-    }
-
     void ExtSetup(
         bhcParams<O3D> &params, const IORI2<O3D> &NPts,
         const int32_t &NBotProvinces = 0) const
@@ -335,9 +332,10 @@ public:
         bdinfotb->NPts                = NPts;
         if constexpr(O3D) {
             bdinfotb->NBotProvinces = NBotProvinces;
+            CheckCounts(params);
             trackallocate(
                 params, s_altimetrybathymetry, bdinfotb->bd,
-                bdinfotb->NPts.x * bdinfotb->NPts.y);
+                (size_t)bdinfotb->NPts.x * bdinfotb->NPts.y);
             if(bdinfotb->NBotProvinces == 0) {
                 trackdeallocate(params, bdinfotb->BotProv);
             } else {
@@ -369,7 +367,20 @@ public:
                 s_altimetrybathymetry);
         }
 
+        CheckCounts(params);
+
         if constexpr(O3D) {
+            if(bdinfotb->type[1] == 'L') {
+                for(int32_t i = 0; i < bdinfotb->NPts.x * bdinfotb->NPts.y; ++i) {
+                    int32_t prov = bdinfotb->bd[i].Province;
+                    if(prov < 1 || prov > bdinfotb->NBotProvinces) {
+                        EXTERR(
+                            "%s province = %d, must be 1 to %d", s_AltimetryBathymetry,
+                            prov, bdinfotb->NBotProvinces);
+                    }
+                }
+            }
+
             if(!monotonic(
                    &bdinfotb->bd[0].x.x, bdinfotb->NPts.x,
                    bdinfotb->NPts.y * BdryStride<O3D>, 0)) {
@@ -561,6 +572,17 @@ public:
 private:
     constexpr static real NegTop = ISTOP ? RL(-1.0) : RL(1.0);
 
+    void CheckCounts(bhcParams<O3D> &params) const
+    {
+        const BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);
+        if constexpr(O3D) {
+            CheckCount(params, s_points, bdinfotb->NPts.x, 2);
+            CheckCount(params, s_points, bdinfotb->NPts.y, 2);
+            CheckTotalCount(params, s_points, bdinfotb->NPts.x, bdinfotb->NPts.y);
+        } else {
+            CheckCount(params, s_points, bdinfotb->NPts, 2);
+        }
+    }
     char &GetModeFlag(bhcParams<O3D> &params) const
     {
         if constexpr(ISTOP)
@@ -594,6 +616,9 @@ private:
                                                                : "bathymetry";
     constexpr static const char *s_AltimetryBathymetry = ISTOP ? "Altimetry"
                                                                : "Bathymetry";
+    constexpr static const char *s_points              = ISTOP
+                     ? "altimetry points (in each direction)"
+                     : "bathymetry points (in each direction)";
     constexpr static const char *s_topbottom           = ISTOP ? "top" : "bottom";
     constexpr static const char *s_risesdrops          = ISTOP ? "rises above highest"
                                                                : "drops below lowest";

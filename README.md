@@ -36,8 +36,9 @@ UnderwaterTab / OceanEnvironment の「Bellhop (Gaussian beam)」に対応)。
 
 - push / PR ごとに Linux (gcc) / macOS (AppleClang) / Windows (MSVC + Ninja) で
   CPU ビルド + DickinsB サンプルのスモーク実行 (.shd 生成 + .prt 判定)
+- Linux / macOS では `test_roundtrip.sh` / `test_errors.sh` / `test/extsetup.cpp` も実行
 - artifact (`bellhopcxx-linux-x64` / `bellhopcxx-macos-arm64` /
-  `bellhopcxx-windows-x64`) 保存、`v*` タグ push で Release にバイナリ自動添付
+  `bellhopcxx-macos-x64` / `bellhopcxx-windows-x64`) 保存、`v*` タグ push で Release にバイナリ自動添付
 - 取得時の注意: glm がサブモジュールのため `git clone --recursive` が必要
 
 ## Breaking changes
