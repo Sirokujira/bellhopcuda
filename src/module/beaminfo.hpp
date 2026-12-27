@@ -96,7 +96,7 @@ public:
             ENVFile.Read(Beam->Component);
         }
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         BeamStructure<O3D> *Beam = params.Beam;
 

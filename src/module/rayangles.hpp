@@ -94,7 +94,7 @@ public:
         }
     }
 
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         if constexpr(!BEARING || O3D) {
             AngleInfo &a = GetAngle(params);

@@ -46,7 +46,7 @@ public:
     {
         ReadVector(params, params.Pos->Rr, params.Pos->NRr, ENVFile, Description2);
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         UnSubTab(
             ENVFile, params.Pos->Rr, params.Pos->NRr, "NR", "R(1:NR ) (km)", RL(0.001));

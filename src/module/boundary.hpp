@@ -229,7 +229,7 @@ public:
         }
     }
 
-    virtual void Write(bhcParams<O3D> &params, LDOFile &) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &) const override
     {
         if(!IsFile(params)) return;
 
