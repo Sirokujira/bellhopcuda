@@ -52,6 +52,12 @@ template<bool R3D> HOST_DEVICE inline void AddArr(
     int32_t *baseNArr = &arrinfo->NArr[base];
     int32_t Nt;
 
+#ifndef BHC_MATCH_FORTRAN
+    // E.g. if the receiver is exactly at the edge of the beam. If both arrivals of a pair
+    // are like this, their weights below would be NaN.
+    if((float)Amp == 0.0f) return;
+#endif
+
     if(arrinfo->AllowMerging) {
         // LP: BUG: This only checks the last arrival, whereas the first step of the
         // pair could have been placed in previous slots. See the Fortran version readme.

@@ -1130,6 +1130,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
         // receiver is outside the beam
         return;
     }
+#ifndef BHC_MATCH_FORTRAN
+    if constexpr(R3D && CFG::infl::IsRayCen() && !CFG::run::IsTL()) {
+        // Without this, rays which are far away from the receiver would be eigenrays, and
+        // arrivals with (almost) no amplitude.
+        if(isGaussian && SQ(n1prime) + SQ(n2prime) > SQ(inflray.BeamWindow)) return;
+    }
+#endif
 
     cpx delay    = point0.tau + s * dtau; // interpolated delay
     real cfactor = point1.c;
