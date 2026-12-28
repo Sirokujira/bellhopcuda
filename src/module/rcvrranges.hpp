@@ -44,8 +44,9 @@ public:
     }
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {
+        // Sorted in RunType::SetupPost, if this is not an irregular grid
         ReadVector<O3D, real, PosPrec>(
-            params, params.Pos->Rr, params.Pos->NRr, ENVFile, Description2);
+            params, params.Pos->Rr, params.Pos->NRr, ENVFile, Description2, false);
     }
     virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {

@@ -75,6 +75,22 @@ HOST_DEVICE inline bool IsDuplicatePoint(
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
+ * Whether each receiver range has its own depth, i.e. the receivers are the pairs of
+ * Pos->Rr[ir] and Pos->Rz[ir] (and iz is always 0).
+ */
+template<bool O3D> HOST_DEVICE inline bool HasOwnDepths(
+    [[maybe_unused]] const BeamStructure<O3D> *Beam)
+{
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version only supports this for geometric Cartesian beams in 2D / Nx2D.
+    // The others use the first depth for all receivers.
+    return false;
+#else
+    return IsIrregularGrid(Beam);
+#endif
+}
+
+/**
  * index of nearest rcvr before normal
  * Compute upper index on rcvr line
  * This is the last receiver which is not beyond r, or -1 if r is before all receivers.
@@ -704,7 +720,6 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
     ErrState *errState)
 {
     cpx eps0, eps1, pB0, pB1, qB0, qB1, gamma0, gamma1;
-    // need to add logic related to NRz_per_range
 
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
@@ -734,8 +749,11 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
     int32_t old_kmah = inflray.kmah;
     BranchCut<O3D>(qB0, qB1, inflray.kmah, Beam);
 
-    for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-        real zR = Pos->Rz[iz];
+    const bool ownDepths = HasOwnDepths(Beam);
+    const int32_t Ndepth = ownDepths ? Pos->NRr : Pos->NRz_per_range;
+    for(int32_t idepth = 0; idepth < Ndepth; ++idepth) {
+        real zR          = Pos->Rz[idepth];
+        const int32_t iz = ownDepths ? 0 : idepth;
 
         for(int32_t image = 1; image <= Beam->Nimage; ++image) {
             real nA, rA, nB, rB;
@@ -749,6 +767,8 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
 
             if(inflray.lastValid && ir1 < ir2) {
                 for(int32_t ir = ir1 + 1; ir <= ir2; ++ir) {
+                    // receiver has another depth
+                    if(ownDepths && ir != idepth) continue;
                     real w, n, nSq, c;
                     cpx q, gamma, tau, contri;
                     w     = (Pos->Rr[ir] - rA) / (rB - rA);
@@ -829,7 +849,6 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
 {
     cpx eps0, eps1, pB0, pB1, qB0, qB1, gamma0, gamma1;
     real zR;
-    // need to add logic related to NRz_per_range
 
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
@@ -896,7 +915,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
         if(kmah < 0) cnst = -cnst;
 
         for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-            zR = Pos->Rz[iz];
+            zR = Pos->Rz[HasOwnDepths(Beam) ? ir : iz];
 
             cpx contri = FL(0.0);
             for(int32_t image = 1; image <= Beam->Nimage; ++image) {
@@ -1141,8 +1160,11 @@ Step_InfluenceGeoRayCen(
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
 
-    for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-        real zR = Pos->Rz[iz];
+    const bool ownDepths = HasOwnDepths(Beam);
+    const int32_t Ndepth = ownDepths ? Pos->NRr : Pos->NRz_per_range;
+    for(int32_t idepth = 0; idepth < Ndepth; ++idepth) {
+        real zR          = Pos->Rz[idepth];
+        const int32_t iz = ownDepths ? 0 : idepth;
 
         [[maybe_unused]] vec3 xtA, xtB, xtxe1A, xtxe1B, xtxe2A, xtxe2B;
         if constexpr(R3D) {
@@ -1251,6 +1273,8 @@ Step_InfluenceGeoRayCen(
             // int32_t ir = bhc::min(irA, irB) + 1; ir <= bhc::max(irA, irB); ++ir
             int32_t notii = (irB <= irA) ? 0 : 1; // LP: not a typo
             for(int32_t ir = irA + notii; ir != irB + notii; ir += (notii << 1) - 1) {
+                // receiver has another depth
+                if(ownDepths && ir != idepth) continue;
                 real s  = (Pos->Rr[ir] - rA) / (rB - rA); // LP: called w in 2D
                 real n1 = nA + s * (nB - nA); // normal distance to ray, with sign
                 real n2 = NAN;                // LP: n1, n2 were called n, m in 3D
@@ -1505,11 +1529,10 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                 }
 
                 for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-                    int32_t tempiz = iz;
-                    if constexpr(!R3D) {
-                        if(IsIrregularGrid(Beam)) tempiz = inflray.ir;
-                    } // else rectilinear grid
-                    DEP(x_rcvr) = Pos->Rz[tempiz];
+                    // irregular or rectilinear grid
+                    const bool ownDepths = R3D ? HasOwnDepths(Beam)
+                                               : IsIrregularGrid(Beam);
+                    DEP(x_rcvr)          = Pos->Rz[ownDepths ? inflray.ir : iz];
                     if(DEP(x_rcvr) < zmin || DEP(x_rcvr) > zmax) continue;
 
                     VEC23<R3D> x_rcvr_ray = x_rcvr - x_ray;

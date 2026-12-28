@@ -120,7 +120,9 @@ extern template BHC_API void extsetup_rcvrranges<true>(
     bhcParams<true> &params, int32_t NRr);
 /**
  * Reallocate the receiver Z positions (depths) to the given size. Depth values
- * are always specified in meters.
+ * are always specified in meters. In an irregular grid (Beam->RunType[4] is 'I'),
+ * each receiver range has its own depth. So there must be as many depths as
+ * ranges, and the depths can be in any order.
  */
 template<bool O3D> void extsetup_rcvrdepths(bhcParams<O3D> &params, int32_t NRz);
 extern template BHC_API void extsetup_rcvrdepths<false>(

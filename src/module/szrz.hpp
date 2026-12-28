@@ -55,7 +55,8 @@ public:
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {
         ReadVector(params, params.Pos->Sz, params.Pos->NSz, ENVFile, DescriptionS);
-        ReadVector(params, params.Pos->Rz, params.Pos->NRz, ENVFile, DescriptionR);
+        // Sorted in RunType::SetupPost, if this is not an irregular grid
+        ReadVector(params, params.Pos->Rz, params.Pos->NRz, ENVFile, DescriptionR, false);
     }
     virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
@@ -126,7 +127,10 @@ public:
                    "been moved up\n";
 
         ValidateVector(params, Pos->Sz, Pos->NSz, DescriptionS, true);
-        ValidateVector(params, Pos->Rz, Pos->NRz, DescriptionR, true);
+        // In an irregular grid, the receivers may e.g. follow the bottom up and down
+        if(!IsIrregularGrid(params.Beam)) {
+            ValidateVector(params, Pos->Rz, Pos->NRz, DescriptionR, true);
+        }
     }
     virtual void Echo(bhcParams<O3D> &params) const override
     {

@@ -69,6 +69,9 @@ bad test_pat sbp 1 "-5" -2 "must be at least 2"
 bad DickinsB bty 2 "2147483647" -2 "exceeds limit"
 bad DickinsB bty 2 "-1" -2 "must be at least 1"
 bad MunkB_ray_rot ssp 1 "-2147483648" -2 "must be at least 2"
+# In an irregular grid, the receivers are pairs of depths and ranges
+bad lower_half_gbt env 13 "499" -2 "Irregular grid option selected with NRz not equal"
+bad lower_half_gbt env 16 "10 0.01 /" -2 "Receiver ranges are not monotonically"
 
 # Output files which can't be opened, or can't be written to because the disk is full
 for t in ray:R shd:C arr:A arr:a; do
