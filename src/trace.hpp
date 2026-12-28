@@ -333,8 +333,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
                 BdryPtFull<true> *bd11
                     = &bdi.bd[(bdstb.Iseg.x + 1) * bdi.NPts.y + bdstb.Iseg.y + 1];
 
+#ifdef BHC_MATCH_FORTRAN
                 nInt = bd00->Noden * m1 * m2 + bd10->Noden * s1 * m2
                     + bd11->Noden * s1 * s2 + bd01->Noden * m1 * s2;
+
+                // These are the curvatures at bd00
                 rcurv.z_xx = bd00->z_xx;
                 rcurv.z_xy = bd00->z_xy;
                 rcurv.z_yy = bd00->z_yy;
@@ -342,6 +345,28 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
                 rcurv.kappa_xx = bd00->kappa_xx;
                 rcurv.kappa_xy = bd00->kappa_xy;
                 rcurv.kappa_yy = bd00->kappa_yy;
+#else
+                // Interpolate vec3(-z_x, -z_y, 1), and use its derivatives here, so that
+                // the beam is reflected in the same way as the neighboring rays
+                const vec3 &n00 = bd00->Noden_unscaled, &n01 = bd01->Noden_unscaled;
+                const vec3 &n10 = bd10->Noden_unscaled, &n11 = bd11->Noden_unscaled;
+                nInt     = n00 * m1 * m2 + n10 * s1 * m2 + n11 * s1 * s2 + n01 * m1 * s2;
+                vec3 n_x = ((n10 - n00) * m2 + (n11 - n01) * s2)
+                    / (bdstb.lSeg.x.max - bdstb.lSeg.x.min);
+                vec3 n_y = ((n01 - n00) * m1 + (n11 - n10) * s1)
+                    / (bdstb.lSeg.y.max - bdstb.lSeg.y.min);
+
+                // The normal must have length 1. Otherwise the reflected ray would be
+                // slower, i.e. have a longer travel time.
+                real rcp_len = RL(1.0) / glm::length(nInt);
+                nInt *= rcp_len;
+
+                // Factor rcp_len per Eq. 4.4.18 in Cerveny's book
+                rcurv.z_xx     = -n_x.x * rcp_len;
+                rcurv.z_xy     = RL(-0.5) * (n_x.y + n_y.x) * rcp_len;
+                rcurv.z_yy     = -n_y.y * rcp_len;
+                rcurv.kappa_xx = rcurv.kappa_xy = rcurv.kappa_yy = NAN; // not used
+#endif
             } else {
                 nInt       = bdstb.n;
                 rcurv.z_xx = rcurv.z_xy = rcurv.z_yy = FL(0.0);
@@ -360,6 +385,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
                                 // segment
                 nInt = (FL(1.0) - sss) * bd0->Noden + sss * bd1->Noden;
                 tInt = (FL(1.0) - sss) * bd0->Nodet + sss * bd1->Nodet;
+#ifndef BHC_MATCH_FORTRAN
+                // Otherwise the reflected ray would have a longer travel time
+                nInt /= glm::length(nInt);
+                tInt /= glm::length(tInt);
+#endif
             } else {
                 nInt = bd0->n; // normal is constant in a segment
                 tInt = bd0->t;
