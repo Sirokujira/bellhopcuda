@@ -295,9 +295,8 @@ public:
             // file. If the user set up the boundary, there normally aren't any.
             int32_t first = 0, last = bdinfotb->NPts - 1;
             if(bdinfotb->NPts > 2) {
-                const real big = BDRYBIG * RL(0.999); // allow for rounding in km <-> m
-                if(bdinfotb->bd[first].x.x < -big) ++first;
-                if(bdinfotb->bd[last].x.x > big) --last;
+                if(IsBdryExtension(bdinfotb->bd[first])) ++first;
+                if(IsBdryExtension(bdinfotb->bd[last])) --last;
             }
             BDRYFile << last - first + 1;
             BDRYFile.write("! NPts\n");
@@ -619,6 +618,33 @@ private:
                                                                : "drops below lowest";
 
     /**
+     * Slope of the depth at node i of a row of n nodes in 3D
+     * bd: first node of the row
+     * stride: distance between these nodes in the array
+     * dim: direction of the row, 0 for X or 1 for Y
+     */
+    static real NodeSlope(
+        const BdryPtFull<true> *bd, int32_t i, int32_t n, int32_t stride, int32_t dim)
+    {
+        const auto slope = [&](int32_t from, int32_t to) {
+            const vec3 &a = bd[from * stride].x, &b = bd[to * stride].x;
+            return (b.z - a.z) / (b[dim] - a[dim]);
+        };
+        // mbp: use forward, centered, or backward difference formulas
+        if(i == 0) return slope(0, 1);
+        if(i == n - 1) return slope(n - 2, n - 1);
+#ifdef BHC_MATCH_FORTRAN
+        return slope(i - 1, i + 1);
+#else
+        // Slope of the parabola through the three nodes. (The centered difference is only
+        // the same if they are equally spaced.)
+        const real before = bd[i * stride].x[dim] - bd[(i - 1) * stride].x[dim];
+        const real after  = bd[(i + 1) * stride].x[dim] - bd[i * stride].x[dim];
+        return (after * slope(i - 1, i) + before * slope(i, i + 1)) / (before + after);
+#endif
+    }
+
+    /**
      * Does some pre-processing on the boundary points to pre-compute segment
      * lengths  (.Len),
      * tangents (.t, .nodet),
@@ -669,43 +695,10 @@ private:
             }
 
             // normals at nodes
-            // use forward, centered, or backward difference formulas
             for(int32_t ix = 0; ix < NPts.x; ++ix) {
                 for(int32_t iy = 0; iy < NPts.y; ++iy) {
-                    real mx, my;
-                    if(ix == 0) {
-                        mx = (bd->bd[(ix + 1) * NPts.y + iy].x.z
-                              - bd->bd[(ix)*NPts.y + iy].x.z)
-                            / (bd->bd[(ix + 1) * NPts.y + iy].x.x
-                               - bd->bd[(ix)*NPts.y + iy].x.x);
-                    } else if(ix == NPts.x - 1) {
-                        mx = (bd->bd[(ix)*NPts.y + iy].x.z
-                              - bd->bd[(ix - 1) * NPts.y + iy].x.z)
-                            / (bd->bd[(ix)*NPts.y + iy].x.x
-                               - bd->bd[(ix - 1) * NPts.y + iy].x.x);
-                    } else {
-                        mx = (bd->bd[(ix + 1) * NPts.y + iy].x.z
-                              - bd->bd[(ix - 1) * NPts.y + iy].x.z)
-                            / (bd->bd[(ix + 1) * NPts.y + iy].x.x
-                               - bd->bd[(ix - 1) * NPts.y + iy].x.x);
-                    }
-
-                    if(iy == 0) {
-                        my = (bd->bd[(ix)*NPts.y + iy + 1].x.z
-                              - bd->bd[(ix)*NPts.y + iy].x.z)
-                            / (bd->bd[(ix)*NPts.y + iy + 1].x.y
-                               - bd->bd[(ix)*NPts.y + iy].x.y);
-                    } else if(iy == NPts.y - 1) {
-                        my = (bd->bd[(ix)*NPts.y + iy].x.z
-                              - bd->bd[(ix)*NPts.y + iy - 1].x.z)
-                            / (bd->bd[(ix)*NPts.y + iy].x.y
-                               - bd->bd[(ix)*NPts.y + iy - 1].x.y);
-                    } else {
-                        my = (bd->bd[(ix)*NPts.y + iy + 1].x.z
-                              - bd->bd[(ix)*NPts.y + iy - 1].x.z)
-                            / (bd->bd[(ix)*NPts.y + iy + 1].x.y
-                               - bd->bd[(ix)*NPts.y + iy - 1].x.y);
-                    }
+                    real mx = NodeSlope(&bd->bd[iy], ix, NPts.x, NPts.y, 0);
+                    real my = NodeSlope(&bd->bd[ix * NPts.y], iy, NPts.y, 1, 1);
 
                     vec3 n = vec3(-mx, -my, RL(1.0)); // this is a normal to the surface
 
@@ -866,8 +859,13 @@ private:
                 // segments averaging two centered differences is equivalent to forming a
                 // single centered difference of two steps ...
                 for(int32_t ii = 1; ii < NPts - 1; ++ii) {
+                    // This is the tangent of the circle through this and the adjacent
+                    // nodes. If the boundary was read from a file, the horizontal
+                    // segments at its ends are so long that they don't matter here.
                     real sss = bd->bd[ii - 1].Len / (bd->bd[ii - 1].Len + bd->bd[ii].Len);
-                    sss      = FL(0.5); // LP: BUG? Line above is overwritten.
+#ifdef BHC_MATCH_FORTRAN
+                    sss = FL(0.5); // LP: BUG? Line above is overwritten.
+#endif
                     bd->bd[ii].Nodet = (FL(1.0) - sss) * bd->bd[ii - 1].t
                         + sss * bd->bd[ii].t;
                 }
