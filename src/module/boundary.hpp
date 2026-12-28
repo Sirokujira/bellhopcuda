@@ -859,6 +859,9 @@ private:
                 }
 
             } else {
+                if(NPts < 2) {
+                    EXTERR("Invalid value of NPts in ComputeBdryTangentNormal");
+                }
                 // compute tangent and normal at node by averaging normals on adjacent
                 // segments averaging two centered differences is equivalent to forming a
                 // single centered difference of two steps ...
@@ -869,8 +872,10 @@ private:
                         + sss * bd->bd[ii].t;
                 }
 
-                bd->bd[0].Nodet        = vec2(FL(1.0), FL(0.0)); // tangent left-end  node
-                bd->bd[NPts - 1].Nodet = vec2(FL(1.0), FL(0.0)); // tangent right-end node
+                // The end nodes only have one adjacent segment. (If the boundary was read
+                // from a file, it was extended, and this segment is horizontal.)
+                bd->bd[0].Nodet        = bd->bd[0].t;        // tangent left-end  node
+                bd->bd[NPts - 1].Nodet = bd->bd[NPts - 2].t; // tangent right-end node
 
                 for(int32_t ii = 0; ii < NPts; ++ii) {
                     bd->bd[ii].Noden[0] = -NegTop * bd->bd[ii].Nodet[1];
@@ -878,9 +883,6 @@ private:
                 }
 
                 // compute curvature in each segment
-                if(NPts < 2) {
-                    EXTERR("Invalid value of NPts in ComputeBdryTangentNormal");
-                }
                 real curphi = STD::atan2(bd->bd[0].Nodet[1], bd->bd[0].Nodet[0]);
                 for(int32_t ii = 0; ii < NPts - 1; ++ii) {
                     real nextphi
@@ -899,8 +901,11 @@ private:
                     //    (FL(4.0) * CUBE(bd->bd[ii].x[1]) / FL(1000000.0)),
                     //    bd->bd[ii].x[1]);
 
+#ifdef BHC_MATCH_FORTRAN
+                    // This is the curvature at node ii + 1
                     bd->bd[ii].kappa = bd->bd[ii].Dss; // over-ride kappa !!!!!
-                    curphi           = nextphi;
+#endif
+                    curphi = nextphi;
                 }
             }
 
