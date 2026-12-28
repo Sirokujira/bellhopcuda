@@ -122,10 +122,10 @@ differ from our Fortran version:
   these errors when rays are reflected, or the gradient of the sound speed changes:
   - In 3D, it mixes up the two directions normal to the ray, and loses the sign of the
     angle by which the ray normals are rotated. This has no effect if the ray stays in a
-    vertical plane. But even then, each reflection rotates the beam by up to about 0.001
-    radians, because tiny errors are amplified. Also, it does not take into account on
-    which side of the ray a receiver is, which matters if the beam is not aligned with
-    the ray normals.
+    vertical plane. But even then, each reflection rotates the beam by up to about 0.01
+    radians, because tiny numerical errors are amplified. Also, it does not take into
+    account on which side of the ray a receiver is, which matters if the beam is not
+    aligned with the ray normals.
   - In Nx2D, the effect of the gradient on reflections has the wrong sign if the ray
     travels back toward the source, or if the surface is curvilinear. Changes of the
     gradient in X and Y are ignored.
