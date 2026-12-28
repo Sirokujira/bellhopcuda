@@ -22,6 +22,7 @@ if sys.version_info.major < 3:
     print('This is a python3 script')
     sys.exit(-1)
 
+import io
 import struct
 import difflib
 from math import isfinite
@@ -65,7 +66,7 @@ def compare_asc_files(cxxf, forf):
             elif ty == 'int':
                 if int(cxxt) != int(fort): return False
             else:
-                return compare_floats(cxxt, fort)
+                if not compare_floats(cxxt, fort): return False
         return True
     l = 0
     cxxmorelines = 0
@@ -235,33 +236,44 @@ def compare_asc_files(cxxf, forf):
             print(f'Ran out of lines at end of file, source {sx} {sy} {sz} rcvr th_r_z {theta} {rr} {rz}')
             errored = True
     if errored:
-        print('Error(s) detected in ASCII arrivals results')
+        print('Error(s) detected in arrivals results')
         sys.exit(1)
     else:
-        print('ASCII arrival results matched')
+        print('Arrival results matched')
+
+def bin_to_asc(f):
+    """Convert a binary arrivals file (Fortran unformatted records) to the equivalent
+    ASCII file. The receiver ranges etc. in the header are single or double precision
+    depending on the program version, which is determined from the record length."""
+    data = f.read()
+    recs = []
+    pos = 0
+    while pos < len(data):
+        l = struct.unpack_from('=i', data, pos)[0]
+        rec = data[pos+4:pos+4+l]
+        if l < 0 or len(rec) != l or data[pos+4+l:pos+8+l] != data[pos:pos+4]:
+            raise RuntimeError('Corrupt record at {:08X}'.format(pos))
+        recs.append(rec)
+        pos += l + 8
+    def floats(vals):
+        return ['{:.17e}'.format(v) for v in vals]
+    threed = recs[0] == b"'3D'"
+    lines = [recs[0].decode(), floats(struct.unpack('=f', recs[1]))[0]]
+    nheader = 8 if threed else 5
+    for rec in recs[2:nheader]:
+        n = struct.unpack_from('=i', rec)[0]
+        ty = {4*n: 'f', 8*n: 'd'}[len(rec) - 4]
+        lines.append(' '.join([str(n)] + floats(struct.unpack_from('={}{}'.format(n, ty), rec, 4))))
+    for rec in recs[nheader:]:
+        if len(rec) == 4:
+            lines.append(str(struct.unpack('=i', rec)[0]))
+        else:
+            vals = struct.unpack('={}f'.format(len(rec) // 4), rec)
+            lines.append(' '.join(floats(vals[:-2]) + [str(int(v)) for v in vals[-2:]]))
+    return io.StringIO('\n'.join(lines) + '\n')
 
 def compare_bin_files(cxxf, forf):
-    cxxd, ford = cxxf.read(), forf.read()
-    if len(cxxd) != len(ford):
-        print('CXX and FOR binary files of different length, comparing them is not currently implemented')
-        sys.exit(1)
-    for a in range(0, len(cxxd), 4):
-        ci = struct.unpack('=I', cxxd[a:a+4])[0]
-        fi = struct.unpack('=I', ford[a:a+4])[0]
-        cf = None
-        if fi >= 0x26000000 and fi < 0x5B000000 or fi >= 0xA6000000 and fi < 0xDB000000:
-            # Probably a float
-            cf = struct.unpack('=f', cxxd[a:a+4])[0]
-            ff = struct.unpack('=f', ford[a:a+4])[0]
-            if abs((cf - ff) / ff) <= 1e-5: continue
-        else:
-            # Probably an int
-            if ci == fi: continue
-        print('At {:08X}, CXX {} FOR {}'.format(a, cxxd[a:a+4].hex(), ford[a:a+4].hex()))
-        if cf is not None:
-            print('({} vs. {})'.format(cf, ff))
-        sys.exit(1)
-    print('Binary arrival results matched')
+    compare_asc_files(bin_to_asc(cxxf), bin_to_asc(forf))
 
 def get_arr_binary_props(path):
     with open(path, 'rb') as f:
@@ -292,4 +304,7 @@ if __name__ == '__main__':
                     print('Arrivals comparison FORTRAN vs. {}:'.format(c))
                     compare_func(cxxf, forf)
             except FileNotFoundError:
+                if len(sys.argv) == 3:
+                    print('{} not found'.format(cxxfile))
+                    sys.exit(1)
                 print('{} not found, skipping {}'.format(cxxfile, c))

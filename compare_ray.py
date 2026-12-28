@@ -22,6 +22,8 @@ if sys.version_info.major < 3:
     print('This is a python3 script')
     sys.exit(-1)
 
+from math import isnan, isfinite
+
 use_float = False
 if use_float:
     thresh_rel_print = 1e-4
@@ -52,6 +54,10 @@ def compare_files(cxxf, forf):
                     cf = float(c)
                     ff = float(f)
                 except ValueError:
+                    return False
+                if not isfinite(cf) or not isfinite(ff):
+                    if cf == ff or (isnan(cf) and isnan(ff)):
+                        continue
                     return False
                 if abs(cf - ff) < 1e-8:
                     continue # Ignore relative error if abs error very small
@@ -132,4 +138,7 @@ for c in comparisons:
                 print('Ray comparison FORTRAN vs. {}:'.format(c))
                 compare_files(cxxf, forf)
         except FileNotFoundError:
+            if len(sys.argv) == 3:
+                print('{} not found'.format(cxxfile))
+                sys.exit(1)
             print('{} not found, skipping {}'.format(cxxfile, c))

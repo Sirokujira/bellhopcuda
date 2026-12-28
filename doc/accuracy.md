@@ -88,8 +88,24 @@ that any combinations of these settings which are not supported by `BELLHOP` /
 `BELLHOP3D` are rejected by our version, assuming the `BHC_LIMIT_FEATURES` build
 option was enabled.
 
-The current version of `bellhopcxx` / `bellhopcuda` matches on all the coverage
-tests.
+`python3 gen_tests.py` generates the tests, and `run_all_gen.sh` runs them. They
+matched on all the coverage tests before version 1.5.0. Since then, two
+intentional changes make most results differ slightly from our Fortran version:
+
+- When a step has to be shortened, the second phase of the step starts from the
+  step size of the first phase instead of from the full step size. This changes
+  where the rays have their points. In a test with a Munk profile, the ray
+  positions were as close to the converged solution as before for most rays, and
+  the largest errors were smaller.
+- Source X / Y, receiver ranges and receiver bearings are double precision,
+  whereas they are single precision in the Fortran version. The positions which
+  can't be represented exactly in single precision (e.g. 3.1 km) differ by
+  rounding, which is visible where the contributions to the field nearly cancel.
+
+With these two changes undone, all the coverage tests match (within 1 mm for
+eigenrays with a hexahedral SSP in Nx2D). So to look for bugs by comparing to the
+Fortran version, undo them temporarily: set `h = Beam->deltas;` at the start of
+`StepToBdry` in `src/step.hpp`, and use `float` for these positions.
 
 ### OALIB MATLAB Tests
 

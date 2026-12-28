@@ -35,24 +35,22 @@ thresh_rel_alarm = 1e-2
 def compare_files(cxxf, forf):
     cxxdata = cxxf.read()
     fordata = forf.read()
-    if len(cxxdata) != len(fordata):
-        print('File lengths differ: {} vs {}'.format(len(cxxdata), len(fordata)))
-        sys.exit(1)
     
-    reclen = 0
+    # The record length may differ if one file has double precision positions (see below)
+    cxxreclen = struct.unpack_from('I', cxxdata, 0)[0]
+    forreclen = struct.unpack_from('I', fordata, 0)[0]
+    for data, reclen in ((cxxdata, cxxreclen), (fordata, forreclen)):
+        if reclen == 0 or len(data) % (reclen*4) != 0:
+            print('File length {} is not a multiple of the record length {}'.format(
+                len(data), reclen))
+            sys.exit(1)
+    if len(cxxdata) // cxxreclen != len(fordata) // forreclen:
+        print('Numbers of records differ: {} vs {}'.format(
+            len(cxxdata) // (cxxreclen*4), len(fordata) // (forreclen*4)))
+        sys.exit(1)
     def read_rec_int(data, rec, val):
-        start = 4*(rec*reclen+val)
-        return struct.unpack('I', data[start:start+4])[0]
-    cxxreclen = read_rec_int(cxxdata, 0, 0)
-    forreclen = read_rec_int(fordata, 0, 0)
-    if cxxreclen != forreclen:
-        print('Record lengths differ: {} vs {}'.format(cxxreclen, forreclen))
-        sys.exit(1)
-    reclen = cxxreclen
-    if len(cxxdata) % (reclen*4) != 0:
-        print('File length {} is not a multiple of the record length {}'.format(
-            len(cxxdata), reclen))
-        sys.exit(1)
+        reclen = cxxreclen if data is cxxdata else forreclen
+        return struct.unpack_from('I', data, 4*(rec*reclen+val))[0]
     
     Nfreq = read_rec_int(fordata, 2, 0)
     Ntheta = read_rec_int(fordata, 2, 1)
@@ -70,50 +68,62 @@ def compare_files(cxxf, forf):
     assert NRz == read_rec_int(cxxdata, 2, 5)
     assert NRr == read_rec_int(cxxdata, 2, 6)
     assert PlotType == read_rec_int(cxxdata, 1, 0)
-    assert NRr * 2 <= reclen
+    assert NRr * 2 <= min(cxxreclen, forreclen)
     isTL = (PlotType & 0xFFFF) == 0x4C54 # 'TL' (only write first and last Sx/Sy)
     irre = (PlotType == 0x65727269) #'irre' (gular)
     assert isTL or irre or (PlotType == 0x74636572) #'rect' (ilin)
-    rcvrgridsz = Ntheta * (1 if irre else NRz) * reclen # reclen is normally NRr (*2 for complex)
-    filesz = NSx * NSy * NSz * rcvrgridsz * 4 + 4 * 10 * reclen
-    if len(cxxdata) != filesz:
+    nrecs = NSx * NSy * NSz * Ntheta * (1 if irre else NRz) + 10
+    if len(cxxdata) != nrecs * cxxreclen * 4:
         print('NSx {} NSy {} NSz {} Ntheta {} NRz {} NRr {} Nfreq {}'.format(
             NSx, NSy, NSz, Ntheta, NRz, NRr, Nfreq))
-        print('reclen {} rcvrgridsz {} irregular {}\nPred filesz {} actual {}'.format(
-            reclen, rcvrgridsz, irre, filesz, len(cxxdata)))
+        print('reclen {} irregular {}\nPred num records {} actual {}'.format(
+            cxxreclen, irre, nrecs, len(cxxdata) // (cxxreclen*4)))
         print('Invalid file size')
         sys.exit(1)
+
+    recN = {3: Nfreq, 4: Ntheta, 5: 2 if isTL else NSx, 6: 2 if isTL else NSy,
+        7: NSz, 8: NRz, 9: NRr}
+    # Receiver bearings, source X / Y, and receiver ranges are double precision since
+    # bellhopcxx 1.5.0 and the 2024 Acoustics Toolbox, and single precision before. The
+    # file does not say which, but only doubles use more than 4 bytes per value.
+    def is_double(data, reclen):
+        return any(any(data[rec*reclen*4+recN[rec]*4:(rec+1)*reclen*4])
+            for rec in (4, 5, 6, 9))
+    fordouble, cxxdouble = is_double(fordata, forreclen), is_double(cxxdata, cxxreclen)
+    def read_pos(data, reclen, isdouble, rec):
+        """Returns the values and whether there are only zeros after the end"""
+        fmt = '={}{}'.format(recN[rec],
+            'd' if rec == 3 or isdouble and rec in (4, 5, 6, 9) else 'f')
+        start, end = rec*reclen*4, (rec+1)*reclen*4
+        used = struct.calcsize(fmt)
+        if used > end - start:
+            return (), False
+        return struct.unpack_from(fmt, data, start), not any(data[start+used:end])
 
     print('FOR title: {}'.format(struct.unpack('80s', fordata[4:84])[0].decode('ascii')))
     print('CXX title: {}'.format(struct.unpack('80s', cxxdata[4:84])[0].decode('ascii')))
     
     for rec in range(3, 10):
-        N = {3: Nfreq, 4: Ntheta, 5: 2 if isTL else NSx, 6: 2 if isTL else NSy,
-            7: NSz, 8: NRz, 9: NRr}[rec]
-        type, l = ('d', 8) if rec == 3 else ('f', 4)
-        for i in range(N):
-            start = l*(rec*reclen+i)
-            forf = struct.unpack(type, fordata[start:start+l])[0]
-            cxxf = struct.unpack(type, cxxdata[start:start+l])[0]
-            if isnan(forf) or isnan(cxxf) or (forf != cxxf and (cxxf - forf) / forf > 1e-8):
-                print('Pos data did not match: rec {} element {}: FOR {} CXX {}'.format(
-                    rec, i, forf, cxxf))
-                sys.exit(1)
-        for i in range((N*l//2), reclen):
-            fori = read_rec_int(fordata, rec, i)
-            cxxi = read_rec_int(cxxdata, rec, i)
-            if not(fori == cxxi == 0):
-                print('Zeroes after pos data did not match: rec {} element {} FOR {:08X} CXX {:08X}'.format(
-                    rec, i, fori, cxxi))
-                sys.exit(1)
+        forpos, forok = read_pos(fordata, forreclen, fordouble, rec)
+        cxxpos, cxxok = read_pos(cxxdata, cxxreclen, cxxdouble, rec)
+        ok = forok and cxxok and all(isfinite(v) for v in forpos + cxxpos)
+        if ok:
+            # Rounding errors of tabulated positions depend on the range of the axis
+            tol = max(1e-6 * max(abs(f) for f in forpos), 1e-9)
+            ok = all(abs(c - f) <= tol for f, c in zip(forpos, cxxpos))
+        if not ok:
+            print('Pos data did not match: rec {}:\nFOR {}\nCXX {}'.format(
+                rec, forpos, cxxpos))
+            sys.exit(1)
 
     errors = 0
     maxerrors = 100
-    for rec in range(10, len(cxxdata) // (reclen*4)):
+    for rec in range(10, nrecs):
         for Rr in range(0, NRr):
-            addr = rec * reclen * 4 + Rr * 8
+            addr = rec * cxxreclen * 4 + Rr * 8
+            foraddr = rec * forreclen * 4 + Rr * 8
             cxxd = cxxdata[addr:addr+8]
-            ford = fordata[addr:addr+8]
+            ford = fordata[foraddr:foraddr+8]
             if cxxd == ford:
                 continue
             #
@@ -192,17 +202,11 @@ def compare_files(cxxf, forf):
             if show_int:
                 errs = p_int + errs
             print(p_addr + errs)
-        
-        for addr in range(rec * reclen * 4 + NRr * 8, (rec+1) * reclen * 4, 4):
-            cxxd = cxxdata[addr:addr+4]
-            ford = fordata[addr:addr+4]
-            if cxxd != b'\0\0\0\0' or ford != b'\0\0\0\0':
-                if cxxd == ford:
-                    print(('Data in what is supposed to be padding region at {:08X}, '
-                        + 'same in both files, likely bug in parse script. Record {} reclen {}'
-                        ).format(addr, rec, reclen))
-                else:
-                    print('Data in padding region at {:08X}'.format(addr))
+
+        for name, data, reclen in (('CXX', cxxdata, cxxreclen), ('FOR', fordata, forreclen)):
+            if any(data[rec * reclen * 4 + NRr * 8 : (rec+1) * reclen * 4]):
+                print('{} data in padding region of record {}, reclen {}'.format(
+                    name, rec, reclen))
                 sys.exit(1)
 
     if errors >= maxerrors:
@@ -230,4 +234,7 @@ if __name__ == "__main__":
                     print('TL / shade file comparison FORTRAN vs. {}:'.format(c))
                     compare_files(cxxf, forf)
             except FileNotFoundError:
+                if len(sys.argv) == 3:
+                    print('{} not found'.format(cxxfile))
+                    sys.exit(1)
                 print('{} not found, skipping {}'.format(cxxfile, c))

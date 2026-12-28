@@ -596,10 +596,21 @@ def gen_perf_arr_tests():
                         p['alpha'] = [150.0, 170.0] if dim == 2 and not hits else [-51.2, 51.2]
                         p['beta'] = [30.0, 50.0] if hits else [182.3, 185.8]
                         write_env_etc(dim, rt, it, st, p, env_name, title)
-                
 
-# gen_coverage_tests()
-gen_reverse_tests()
-# gen_perf_ray_tests()
-# gen_perf_tl_tests()
-# gen_perf_arr_tests()
+generators = {
+    'coverage': gen_coverage_tests,
+    'reverse': gen_reverse_tests,
+    'perf_ray': gen_perf_ray_tests,
+    'perf_tl': gen_perf_tl_tests,
+    'perf_arr': gen_perf_arr_tests,
+}
+
+if __name__ == '__main__':
+    # The default is what run_all_gen.sh needs
+    kinds = sys.argv[1:] or ['coverage', 'reverse']
+    if any(k not in generators for k in kinds):
+        print('Usage: python3 gen_tests.py [' + '/'.join(generators) + ' ...]')
+        print('Default: coverage reverse')
+        sys.exit(1)
+    for k in kinds:
+        generators[k]()
