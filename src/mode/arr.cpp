@@ -25,6 +25,7 @@ template<bool O3D, bool R3D> void PostProcessArrivals(
     const bhcParams<O3D> &params, ArrInfo *arrinfo)
 {
     const Position *Pos = params.Pos;
+    size_t full         = 0; // Number of receivers without space for more arrivals
     for(int32_t isz = 0; isz < Pos->NSz; ++isz) {
         for(int32_t isx = 0; isx < Pos->NSx; ++isx) {
             for(int32_t isy = 0; isy < Pos->NSy; ++isy) {
@@ -42,6 +43,7 @@ template<bool O3D, bool R3D> void PostProcessArrivals(
                                 // including those not written due to limited memory
                                 arrinfo->NArr[base] = narr = arrinfo->MaxNArr;
                             }
+                            if(narr == arrinfo->MaxNArr) ++full;
                             maxn = bhc::max(maxn, narr);
 
                             float factor;
@@ -57,7 +59,7 @@ template<bool O3D, bool R3D> void PostProcessArrivals(
                                     factor = FL(1e5);
                                 } else {
                                     // cyl. spreading
-                                    factor = FL(1.0) / STD::sqrt(Pos->Rr[ir]);
+                                    factor = FL(1.0) / STD::sqrt(STD::abs(Pos->Rr[ir]));
                                 }
                             }
                             for(int32_t iArr = 0; iArr < narr; ++iArr) {
@@ -70,6 +72,12 @@ template<bool O3D, bool R3D> void PostProcessArrivals(
                     = maxn;
             }
         }
+    }
+    if(full > 0) {
+        EXTWARN(
+            "There was only enough memory for %d arrivals per receiver. %llu receivers "
+            "have this many, so some of their arrivals may be missing",
+            arrinfo->MaxNArr, (unsigned long long)full);
     }
 }
 

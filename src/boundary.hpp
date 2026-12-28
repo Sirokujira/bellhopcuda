@@ -33,6 +33,16 @@ template<> struct bdry_big<false> {
 };
 #define BDRYBIG bdry_big<O3D>::value()
 
+/**
+ * Whether this point of a 2D boundary is not from the user. When a boundary is read from
+ * a file, it is extended to +/- infinity by a horizontal segment at each end.
+ */
+HOST_DEVICE inline bool IsBdryExtension(const BdryPtFull<false> &pt)
+{
+    // allow for rounding in km <-> m
+    return STD::abs(pt.x.x) > bdry_big<false>::value() * RL(0.999);
+}
+
 #ifdef BHC_USE_FLOATS
 #define TRIDIAG_THRESH (RL(3e-3))
 #else

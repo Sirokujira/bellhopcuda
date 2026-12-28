@@ -32,6 +32,7 @@ lists() {
             echo tl$dim genrev_${dim}_pass
             echo tl$dim genrev_${dim}_fail shouldfail
         fi
+        echo tl$dim genopt_${dim}_pass
     done
 }
 

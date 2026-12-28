@@ -51,6 +51,15 @@ public:
         ENVFile.write("! RunType, infl/beam type, ignored, point source, rectilinear "
                       "grid, dim\n");
     }
+    virtual void SetupPost(bhcParams<O3D> &params) const override
+    {
+        // The receivers of an irregular grid are pairs of ranges and depths, so these
+        // must stay in the order in which they were given.
+        if(!IsIrregularGrid(params.Beam)) {
+            Sort(params.Pos->Rr, params.Pos->NRr);
+            Sort(params.Pos->Rz, params.Pos->NRz);
+        }
+    }
     virtual void Validate(bhcParams<O3D> &params) const override
     {
         switch(params.Beam->RunType[0]) {
@@ -83,6 +92,10 @@ public:
         if(params.Beam->RunType[3] != 'X') params.Beam->RunType[3] = 'R';
 
         if(params.Beam->RunType[4] != 'I') params.Beam->RunType[4] = 'R';
+        if(IsIrregularGrid(params.Beam) && params.Pos->NRz != params.Pos->NRr) {
+            EXTERR("ReadEnvironment: Irregular grid option selected with NRz not equal "
+                   "to Nr");
+        }
 
         uint8_t dim = GetInternal(params)->dim;
         switch(params.Beam->RunType[5]) {
@@ -153,12 +166,7 @@ public:
         }
 
         switch(params.Beam->RunType[4]) {
-        case 'I':
-            PRTFile << "Irregular grid: Receivers at Rr[:] x Rz[:]\n";
-            if(params.Pos->NRz != params.Pos->NRr)
-                EXTWARN("ReadEnvironment: Irregular grid option selected with NRz not "
-                        "equal to Nr");
-            break;
+        case 'I': PRTFile << "Irregular grid: Receivers at Rr[:] x Rz[:]\n"; break;
         case 'R':
             PRTFile << "Rectilinear receiver grid: Receivers at Rr[:] x Rz[:]\n";
             break;

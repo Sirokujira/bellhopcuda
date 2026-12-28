@@ -75,6 +75,22 @@ HOST_DEVICE inline bool IsDuplicatePoint(
 ////////////////////////////////////////////////////////////////////////////////
 
 /**
+ * Whether each receiver range has its own depth, i.e. the receivers are the pairs of
+ * Pos->Rr[ir] and Pos->Rz[ir] (and iz is always 0).
+ */
+template<bool O3D> HOST_DEVICE inline bool HasOwnDepths(
+    [[maybe_unused]] const BeamStructure<O3D> *Beam)
+{
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version only supports this for geometric Cartesian beams in 2D / Nx2D.
+    // The others use the first depth for all receivers.
+    return false;
+#else
+    return IsIrregularGrid(Beam);
+#endif
+}
+
+/**
  * index of nearest rcvr before normal
  * Compute upper index on rcvr line
  * This is the last receiver which is not beyond r, or -1 if r is before all receivers.
@@ -356,6 +372,27 @@ template<bool O3D> HOST_DEVICE inline void Compute_eps_pB_qB(
 }
 
 /**
+ * Intensity of a beam, for incoherent and semi-coherent runs
+ */
+HOST_DEVICE inline cpx CervenyIntensity(
+    const cpx &contri, [[maybe_unused]] const cpx &eps,
+    [[maybe_unused]] const InfluenceRayInfo<false> &inflray)
+{
+    cpx intensity = contri * STD::conj(contri);
+#ifndef BHC_MATCH_FORTRAN
+    // The beams are normalized so that the sum of their pressures is right. The sum of
+    // the squares depends on how much the beams overlap. Correct this, based on the
+    // integral of a Gaussian. The result is the same everywhere along the ray.
+    // Not for beam widths (WKB) which are not finite, or if there is only one ray.
+    if(eps.imag() > RL(0.0) && inflray.Dalpha > RL(0.0)) {
+        intensity *= inflray.c0
+            / (inflray.Dalpha * STD::sqrt(FL(0.5) * inflray.freq0 * eps.imag()));
+    }
+#endif
+    return intensity;
+}
+
+/**
  * Calculates a smoothing function based on the h0 hermite cubic
  * x is the point where the function is to be evaluated
  * returns:
@@ -412,7 +449,13 @@ HOST_DEVICE inline vec2 FlipBeamForImage(
 
 HOST_DEVICE inline vec2 FlipNormalForImage(const vec2 &rayn, int32_t image)
 {
-    return vec2(rayn.x, rayn.y * ((image == 2) ? RL(-1.0) : RL(1.0)));
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version flips it twice for the bottom-reflected beam.
+    const bool flip = image == 2;
+#else
+    const bool flip = image != 1;
+#endif
+    return vec2(rayn.x, flip ? -rayn.y : rayn.y);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -453,9 +496,12 @@ template<bool R3D> HOST_DEVICE inline real FinalPhase(
 {
     real phaseInt = point.Phase + inflray.phase;
     if(IsAtCaustic<R3D>(inflray, q, true)) {
+#ifdef BHC_MATCH_FORTRAN
         // LP: All 2D influence functions discard point.Phase when this
         // condition is met. Probably a BUG as none of the 3D functions do this.
-        phaseInt = (R3D ? phaseInt : inflray.phase) + REAL_PI / FL(2.0);
+        if constexpr(!R3D) phaseInt = inflray.phase;
+#endif
+        phaseInt += REAL_PI / FL(2.0);
     }
     return phaseInt;
 }
@@ -596,7 +642,12 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     if constexpr(R3D) {
         inflray.Ratio1 *= STD::sqrt(inflray.Dalpha * inflray.Dbeta) / point0.c;
     } else {
-        if(IsLineSource(Beam)) inflray.Ratio1 = RL(1.0);
+        bool line = IsLineSource(Beam);
+#ifdef BHC_MATCH_FORTRAN
+        // The Fortran version always assumes a point source for this type.
+        if constexpr(CFG::infl::IsSGB()) line = false;
+#endif
+        if(line) inflray.Ratio1 = RL(1.0);
     }
     if(isGaussian) { inflray.Ratio1 /= GaussScaleFactor<R3D>(); }
 
@@ -620,12 +671,8 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     // LP: For all geometric types
     inflray.phase = FL(0.0);
 
-    if constexpr(CFG::infl::IsSGB()) {
-        inflray.qOld = FL(1.0);
-    } else {
-        // LP: For Cartesian types
-        inflray.qOld = QScalar(point0.q); // used to track KMAH index
-    }
+    // LP: For Cartesian types
+    inflray.qOld = QScalar(point0.q); // used to track KMAH index
 
     // LP: For RayCen types
     if constexpr(CFG::infl::IsRayCen()) {
@@ -655,9 +702,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     // LP: For Cerveny
     inflray.kmah = 1;
 
-    if constexpr(CFG::infl::IsSGB()) {
-        inflray.ir = 0;
-    } else if constexpr(CFG::infl::IsGeometric() && CFG::infl::IsCartesian()) {
+    // For SGB
+    inflray.length = RL(0.0);
+
+    if constexpr(
+        CFG::infl::IsSGB() || (CFG::infl::IsGeometric() && CFG::infl::IsCartesian())) {
         // what if never satisfied?
         // what if there is a single receiver (ir = -1 possible)
         // LP: ir is always valid, even if it means not meeting the condition.
@@ -677,6 +726,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
                               // left of rA
         }
     }
+
+#ifdef BHC_MATCH_FORTRAN
+    if constexpr(CFG::infl::IsSGB()) {
+        inflray.qOld = FL(1.0);
+        inflray.ir   = 0;
+    }
+#endif
 
     if constexpr(CFG::infl::IsCerveny() && CFG::infl::IsCartesian() && !R3D) {
         // LP: Partially supported in Nx2D (O3D but not R3D)
@@ -704,7 +760,6 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
     ErrState *errState)
 {
     cpx eps0, eps1, pB0, pB1, qB0, qB1, gamma0, gamma1;
-    // need to add logic related to NRz_per_range
 
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
@@ -734,8 +789,11 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
     int32_t old_kmah = inflray.kmah;
     BranchCut<O3D>(qB0, qB1, inflray.kmah, Beam);
 
-    for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-        real zR = Pos->Rz[iz];
+    const bool ownDepths = HasOwnDepths(Beam);
+    const int32_t Ndepth = ownDepths ? Pos->NRr : Pos->NRz_per_range;
+    for(int32_t idepth = 0; idepth < Ndepth; ++idepth) {
+        real zR          = Pos->Rz[idepth];
+        const int32_t iz = ownDepths ? 0 : idepth;
 
         for(int32_t image = 1; image <= Beam->Nimage; ++image) {
             real nA, rA, nB, rB;
@@ -749,6 +807,8 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
 
             if(inflray.lastValid && ir1 < ir2) {
                 for(int32_t ir = ir1 + 1; ir <= ir2; ++ir) {
+                    // receiver has another depth
+                    if(ownDepths && ir != idepth) continue;
                     real w, n, nSq, c;
                     cpx q, gamma, tau, contri;
                     w     = (Pos->Rr[ir] - rA) / (rB - rA);
@@ -774,18 +834,39 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                                      * (inflray.omega * (tau + FL(0.5) * gamma * nSq)
                                         - point1.Phase));
 
+                        // Derivatives of the pressure along the normal and the tangent
                         cpx P_n = -J * inflray.omega * gamma * n * contri;
                         cpx P_s = -J * inflray.omega / c * contri;
+#ifdef BHC_MATCH_FORTRAN
+                        // The Fortran version uses the opposite normal and the direction
+                        // of the true beam for its images, and DOT_PRODUCT conjugates
+                        // its first argument.
                         switch(Beam->Component) {
                         case 'P': // pressure
                             break;
                         case 'V': // vertical component
-                            contri = c * (P_n * point1.t.x + P_s * point1.t.y);
+                            contri = c
+                                * (STD::conj(P_n) * point1.t.x
+                                   + STD::conj(P_s) * point1.t.y);
                             break;
                         case 'H': // horizontal component
                             contri = c * (-P_n * point1.t.y + P_s * point1.t.x);
                             break;
                         }
+#else
+                        vec2 rayn = FlipNormalForImage(rayn1, image);
+                        vec2 rayt = FlipNormalForImage(point1.c * point1.t, image);
+                        switch(Beam->Component) {
+                        case 'P': // pressure
+                            break;
+                        case 'V': // vertical component
+                            contri = P_n * rayn.y + P_s * rayt.y;
+                            break;
+                        case 'H': // horizontal component
+                            contri = P_n * rayn.x + P_s * rayt.x;
+                            break;
+                        }
+#endif
 
                         int32_t kmah = old_kmah;
                         BranchCut<O3D>(qB0, q, kmah, Beam); // Get correct branch of
@@ -797,7 +878,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                         // LP: Non-TL runs not handled correctly.
                         if constexpr(CFG::run::IsTL()) {
                             if(!IsCoherentRun(Beam)) {
-                                contri = contri * STD::conj(contri);
+                                contri = CervenyIntensity(contri, eps1, inflray);
                             }
                         }
                         contri *= Hermite(n, inflray.RadMax, FL(2.0) * inflray.RadMax);
@@ -829,7 +910,6 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
 {
     cpx eps0, eps1, pB0, pB1, qB0, qB1, gamma0, gamma1;
     real zR;
-    // need to add logic related to NRz_per_range
 
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
@@ -896,7 +976,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
         if(kmah < 0) cnst = -cnst;
 
         for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-            zR = Pos->Rz[iz];
+            zR = Pos->Rz[HasOwnDepths(Beam) ? ir : iz];
 
             cpx contri = FL(0.0);
             for(int32_t image = 1; image <= Beam->Nimage; ++image) {
@@ -928,7 +1008,9 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
             // LP: Non-TL not handled correctly.
             if constexpr(CFG::run::IsTL()) {
                 contri = cnst * contri;
-                if(!IsCoherentRun(Beam)) { contri = contri * STD::conj(contri); }
+                if(!IsCoherentRun(Beam)) {
+                    contri = CervenyIntensity(contri, eps0, inflray);
+                }
             }
 
             AddToField<false>(
@@ -1048,6 +1130,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
         // receiver is outside the beam
         return;
     }
+#ifndef BHC_MATCH_FORTRAN
+    if constexpr(R3D && CFG::infl::IsRayCen() && !CFG::run::IsTL()) {
+        // Without this, rays which are far away from the receiver would be eigenrays, and
+        // arrivals with (almost) no amplitude.
+        if(isGaussian && SQ(n1prime) + SQ(n2prime) > SQ(inflray.BeamWindow)) return;
+    }
+#endif
 
     cpx delay    = point0.tau + s * dtau; // interpolated delay
     real cfactor = point1.c;
@@ -1141,8 +1230,11 @@ Step_InfluenceGeoRayCen(
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
 
-    for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-        real zR = Pos->Rz[iz];
+    const bool ownDepths = HasOwnDepths(Beam);
+    const int32_t Ndepth = ownDepths ? Pos->NRr : Pos->NRz_per_range;
+    for(int32_t idepth = 0; idepth < Ndepth; ++idepth) {
+        real zR          = Pos->Rz[idepth];
+        const int32_t iz = ownDepths ? 0 : idepth;
 
         [[maybe_unused]] vec3 xtA, xtB, xtxe1A, xtxe1B, xtxe2A, xtxe2B;
         if constexpr(R3D) {
@@ -1251,6 +1343,8 @@ Step_InfluenceGeoRayCen(
             // int32_t ir = bhc::min(irA, irB) + 1; ir <= bhc::max(irA, irB); ++ir
             int32_t notii = (irB <= irA) ? 0 : 1; // LP: not a typo
             for(int32_t ir = irA + notii; ir != irB + notii; ir += (notii << 1) - 1) {
+                // receiver has another depth
+                if(ownDepths && ir != idepth) continue;
                 real s  = (Pos->Rr[ir] - rA) / (rB - rA); // LP: called w in 2D
                 real n1 = nA + s * (nB - nA); // normal distance to ray, with sign
                 real n2 = NAN;                // LP: n1, n2 were called n, m in 3D
@@ -1505,11 +1599,10 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                 }
 
                 for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-                    int32_t tempiz = iz;
-                    if constexpr(!R3D) {
-                        if(IsIrregularGrid(Beam)) tempiz = inflray.ir;
-                    } // else rectilinear grid
-                    DEP(x_rcvr) = Pos->Rz[tempiz];
+                    // irregular or rectilinear grid
+                    const bool ownDepths = R3D ? HasOwnDepths(Beam)
+                                               : IsIrregularGrid(Beam);
+                    DEP(x_rcvr)          = Pos->Rz[ownDepths ? inflray.ir : iz];
                     if(DEP(x_rcvr) < zmin || DEP(x_rcvr) > zmax) continue;
 
                     VEC23<R3D> x_rcvr_ray = x_rcvr - x_ray;
@@ -1563,25 +1656,27 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceSGB(
     InfluenceRayInfo<false> &inflray, int32_t is, cpxf *uAllSources, const Position *Pos,
     const BeamStructure<O3D> *Beam, EigenInfo *eigen, const ArrInfo *arrinfo)
 {
-    real w;
-    vec2 x, rayt;
-    cpx tau;
     real RcvrDeclAngle, RcvrAzimAngle;
     ReceiverAngles<false>(RcvrDeclAngle, RcvrAzimAngle, point1.t, inflray);
 
     const real beta = FL(0.98); // Beam Factor
     real a          = FL(-4.0) * STD::log(beta) / SQ(inflray.Dalpha);
     real cn         = inflray.Dalpha * STD::sqrt(a / REAL_PI);
-    real rA         = point0.x.x;
 
+#ifdef BHC_MATCH_FORTRAN
+    real w;
+    vec2 x, rayt;
+    cpx tau;
+    real rA = point0.x.x;
     real rB = point1.x.x;
 
+    // This also adds pi / 2 after the first step.
     real q = point0.q.x;
     IncPhaseIfCaustic<false>(inflray, q, false);
     inflray.qOld = q;
 
     // Loop over bracketed receiver ranges
-    // LP: BUG: See README.md.
+    // LP: BUG: This assumes the ray always travels towards positive R.
     while(STD::abs(rB - rA) > RL(1.0e3) * spacing(rA) && rB > Pos->Rr[inflray.ir]) {
         w    = (Pos->Rr[inflray.ir] - rA) / (rB - rA);
         x    = point0.x + w * (point1.x - point0.x);
@@ -1629,7 +1724,64 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceSGB(
         ++inflray.ir;
         if(inflray.ir >= Pos->NRr) return false;
     }
+#else
+    // If there is only one ray, the beam has no width, as for the other types.
+    if(!(inflray.Dalpha > RL(0.0))) return true;
 
+    // For incoherent runs, the squares are summed up, and this must be 1 for them.
+    if(CFG::run::IsTL() && !IsCoherentRun(Beam)) cn = STD::sqrt(cn);
+
+    // phase shifts at caustics
+    IncPhaseIfCaustic<false>(inflray, point0.q.x, true);
+    inflray.qOld = point0.q.x;
+
+    const real rlen = glm::length(point1.x - point0.x);
+    // if duplicate point in ray, skip to next step along the ray
+    if(IsSmallValue<false>(rlen, point1.x.x, false)) return true;
+
+    const real rA = inflray.x.x; // not point0, as the last step may have been skipped
+    const real rB = point1.x.x;
+    while(true) {
+        const real r = Pos->Rr[inflray.ir];
+        // is r contained in [rA, rB)? Then compute beam influence
+        if(r >= bhc::min(rA, rB) && r < bhc::max(rA, rB)) {
+            const real w        = (r - rA) / (rB - rA);
+            const vec2 x        = point0.x + w * (point1.x - point0.x);
+            const vec2 t        = point0.t + w * (point1.t - point0.t);
+            const real rcp_c    = glm::length(t);
+            const cpx tau       = point0.tau + w * (point1.tau - point0.tau);
+            const real q        = point0.q.x + w * (point1.q.x - point0.q.x);
+            const real phaseInt = FinalPhase<false>(point1, inflray, q);
+
+            for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
+                // ray to rcvr distance
+                real deltaz = Pos->Rz[HasOwnDepths(Beam) ? inflray.ir : iz] - x.y;
+                // The point of the ray which is closest to the receiver: its distance
+                // along the ray from the source, and its distance from the receiver
+                real s   = inflray.length + w * rlen + deltaz * t.y / rcp_c;
+                real cpa = STD::abs(deltaz * t.x) / rcp_c;
+                if(s <= RL(0.0)) continue; // receiver is behind the source
+                // The beam is a Gaussian of the angle, as seen from the source
+                real exponent = a * SQ(STD::atan(cpa / s));
+                // Otherwise, every ray would be an eigenray / arrival.
+                if(!CFG::run::IsTL() && exponent > FL(0.5) * SQ(RL(4.0))) continue;
+                ApplyContribution<CFG, O3D, false>(
+                    uAllSources, inflray.Ratio1 * cn * point1.Amp / STD::sqrt(s),
+                    STD::exp(-exponent), inflray.omega, tau + t.y * deltaz, phaseInt,
+                    RcvrDeclAngle, RcvrAzimAngle, 0, inflray.ir, iz, is, inflray, point1,
+                    Pos, Beam, eigen, arrinfo);
+            }
+        }
+
+        // receiver not bracketed; bump receiver index, inflray.ir, towards rB
+        int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
+        if(ir < 0) break; // go to next step on ray
+        inflray.ir = ir;
+    }
+
+    inflray.length += rlen;
+    inflray.x = point1.x;
+#endif
     return true;
 }
 

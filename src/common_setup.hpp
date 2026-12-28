@@ -440,7 +440,7 @@ using PosPrec = real;
  */
 template<bool O3D, typename REAL, typename PREC = REAL> inline void ReadVector(
     bhcParams<O3D> &params, REAL *&x, int32_t &Nx, LDIFile &ENVFile,
-    const char *Description)
+    const char *Description, [[maybe_unused]] bool sort = true)
 {
     LIST(ENVFile);
     ENVFile.Read(Nx);
@@ -452,6 +452,9 @@ template<bool O3D, typename REAL, typename PREC = REAL> inline void ReadVector(
     ENVFile.Read(x, Nx);
     for(int32_t i = 0; i < Nx; ++i) x[i] = (PREC)x[i];
     SubTab<REAL, PREC>(x, Nx);
+#ifndef BHC_MATCH_FORTRAN
+    if(!sort) return;
+#endif
     Sort(x, Nx);
 }
 

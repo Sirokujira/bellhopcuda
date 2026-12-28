@@ -375,9 +375,17 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
         } else {
             BdryPtFull<false> *bd0 = &bdi.bd[bdstb.Iseg];
             BdryPtFull<false> *bd1 = &bd0[1]; // LP: next segment
+            bool curvilinear       = bdi.type[0] == 'C';
+#ifdef BHC_MATCH_FORTRAN
             // LP: FORTRAN actually checks if the whole string is just "C", not just the
             // first char
-            if(bdi.type[0] == 'C') {
+            curvilinear = curvilinear && bdi.type[1] == ' ';
+#else
+            // The segments beyond the ends of the boundary from a file are horizontal.
+            // Interpolation would tilt all of it, as if it was close to the last node.
+            if(IsBdryExtension(*bd0) || IsBdryExtension(*bd1)) curvilinear = false;
+#endif
+            if(curvilinear) {
                 real sss = glm::dot(point1.x - bdstb.x, bd0->t)
                     / bd0->Len; // proportional
                                 // distance
@@ -566,9 +574,10 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void MainFieldMode
     BdryType Bdry;
     Origin<O3D, R3D> org;
 
-    rayPt<R3D> point0, point1, point2;
-    point2.c = NAN; // Silence incorrect g++ warning about maybe uninitialized;
-    // it is always set when doing two steps, and not used otherwise
+    rayPt<R3D> point0, point1;
+    // Initialized to silence incorrect g++ warnings about maybe uninitialized. It is
+    // always set when doing two steps, and not used otherwise.
+    rayPt<R3D> point2{};
     InfluenceRayInfo<R3D> inflray;
 
     if(!RayInit<CFG, O3D, R3D>(

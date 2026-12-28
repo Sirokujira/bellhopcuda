@@ -23,7 +23,7 @@ if sys.version_info.major < 3:
     sys.exit(-1)
 
 import struct
-from math import isnan, isfinite
+from math import isnan, isfinite, sqrt
 
 thresh_ulp_print = 4000
 thresh_ulp_alarm = 100000
@@ -116,6 +116,13 @@ def compare_files(cxxf, forf):
                 rec, forpos, cxxpos))
             sys.exit(1)
 
+    # If the absolute error is miniscule, it doesn't matter what the relative or ULP error
+    # are. (The field is a sum of beams, so the rounding errors depend on its level.)
+    sumsq = sum(v*v for rec in range(10, nrecs)
+        for v in struct.unpack_from('={}f'.format(NRr * 2), fordata, rec*forreclen*4)
+        if isfinite(v))
+    miniscule = max(5e-9, 1e-6 * sqrt(sumsq / ((nrecs - 10) * NRr)))
+
     errors = 0
     maxerrors = 100
     for rec in range(10, nrecs):
@@ -165,12 +172,10 @@ def compare_files(cxxf, forf):
             p_ulp = 'ULP ({:4},{:4}) | '.format(ulpr, ulpi)
             p_abs = 'ABS ({},{}) | '.format(fmt_flt, fmt_flt).format(absr, absi)
             p_rel = 'REL ({:9.6}%,{:9.6}%) | '.format(relr*100.0, reli*100.0)
-            # If the absolute error is miniscule, it doesn't matter what the relative
-            # or ULP error are
-            if absr < 5e-9:
+            if absr < miniscule:
                 ulpr = 0
                 relr = 0.0
-            if absi < 5e-9:
+            if absi < miniscule:
                 ulpi = 0
                 reli = 0.0
             if ulpr > thresh_ulp_alarm or ulpi > thresh_ulp_alarm or \

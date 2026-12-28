@@ -68,7 +68,7 @@ either cases where the best methods we were able to come up with still
 occasionally diverge, or cases we have not studied in detail. Because of how
 many cases do match, it's unlikely that these are just the result of bugs in our
 version, though it is possible that there are bugs on codepaths which have been
-rarely or never tested such as some of the more obscure attenuation options.
+rarely or never tested.
 
 One final note: We generally compare values, whether ray positions or complex
 field values, with a combination of absolute and relative error thresholds.
@@ -81,12 +81,13 @@ the outputs.
 
 A set of scripts are provided which generate test environment files (along with
 SSP files, bathymetry, etc. as appropriate) for every combination of run type,
-influence type, SSP, and dimensionality (about 1500 tests). These are primarily
-for code coverage, rather than testing the correctness of the physics, and are
-short to be able to run relatively quickly. The scripts also test to make sure
-that any combinations of these settings which are not supported by `BELLHOP` /
-`BELLHOP3D` are rejected by our version, assuming the `BHC_LIMIT_FEATURES` build
-option was enabled.
+influence type, SSP, and dimensionality (about 1500 tests), and for other options
+such as the units of the attenuation or the properties of the bottom (about 100
+tests). These are primarily for code coverage, rather than testing the
+correctness of the physics, and are short to be able to run relatively quickly.
+The scripts also test to make sure that any combinations of these settings which
+are not supported by `BELLHOP` / `BELLHOP3D` are rejected by our version,
+assuming the `BHC_LIMIT_FEATURES` build option was enabled.
 
 `python3 gen_tests.py` generates the tests, and `run_all_gen.sh` runs them (e.g.
 `./run_all_gen.sh 4` to run 4 at the same time). They matched on all the coverage
@@ -111,12 +112,42 @@ differ from our Fortran version:
     assumed that the receiver ranges are equally spaced.
   - For beams `R` and `C`: the first step of each ray, and for `C` also the step
     which goes past the last receiver range.
+- In 2D and Nx2D, our Fortran version has these errors:
+  - Simple Gaussian beams (`S`) assume that all steps of a ray have the maximum length, so
+    the level depends on the step size. The phase is off by 90 degrees. Rays which travel
+    back toward the source have no influence. A line source is treated like a point
+    source.
+  - In incoherent and semi-coherent runs with beams `S`, `C` and `R`, the level depends on
+    how much the beams overlap. In the test below, it is 8 to 13 dB too low, and more if
+    there are more beams.
+  - For beams `R`, the image from the bottom (if there are 3 images) is at the wrong
+    ranges. The components `V` and `H` are wrong near the surface and bottom, as the
+    directions of the images are not taken into account.
+  - If a ray reaches a caustic in the middle of a step, the phase changes due to previous
+    reflections are ignored in the rest of this step. (Not for beams `R` and `C`.)
+  - In 2D, the interpolated normals of a curvilinear boundary are not used if its type
+    has two letters (`CS` or `CL`). In Nx2D, the option for the change of the curvature
+    at reflections (`D` or `Z`) is read from the letter for the beam width.
+- In 3D and Nx2D, shear waves in the bottom (and in ice above the water) are taken into
+  account like in 2D. Our Fortran version ignores them. In 3D, it also ignores the density
+  of the water.
+- In an irregular receiver grid (option `I`), each receiver range has its own depth. In
+  our Fortran version, this only works for beams `G` and `B` in 2D and Nx2D. The other
+  beams, and all beams in 3D, use the first depth for all receivers. Also, it sorts the
+  depths, so the receivers can't e.g. follow the bottom up and down.
+- Eigenrays and arrivals which are too far away from the receiver to matter are left out.
+  (In our Fortran version, all rays are eigenrays in 3D with beams `b`.) The amplitudes of
+  arrivals at negative receiver ranges are no longer NaN.
 - In 3D, beams `G` and `B` contribute to the receivers on a circle around the source,
   where the ray crosses this circle. The straight line through the ray crosses it at
   two points. In our Fortran version, receivers at the wrong one of these also got
   contributions, if the ray was still in its first step, or if its direction was more
   than 45 degrees away from the direction from the source. Also, rays passing close to
   the source contributed twice or not at all to the receivers there.
+- If a boundary is curvilinear, the directions of its normals are more accurate if the
+  nodes are not equally spaced. Also, a 2D boundary from a file continues horizontally
+  beyond its ends. In our Fortran version, rays are reflected there as if the boundary had
+  half the slope of its first or last segment.
 - The size and shape of the beams match the distances between neighboring rays. (The
   paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
   these errors when rays are reflected, or the gradient of the sound speed changes:
@@ -155,8 +186,9 @@ compare:
 | `B` Gaussian, Cartesian      |          12 % |    13 % |     12 % |      6 % |
 | `g` hat, ray-centered        |         0.6 % |     1 % |    0.1 % |      4 % |
 | `b` Gaussian, ray-centered   |           3 % |     6 % |      3 % |      4 % |
-| `R` Cerveny, ray-centered    |          10 % |         |          |          |
-| `C` Cerveny, Cartesian       |          29 % |         |          |          |
+| `R` Cerveny, ray-centered    |           3 % |         |          |          |
+| `C` Cerveny, Cartesian       |          12 % |         |          |          |
+| `S` simple Gaussian          |          20 % |         |     14 % |          |
 
 With `BHC_MATCH_FORTRAN`, the errors over the flat bottom are 44 % or more for `g`, `b`,
 `R` and `C`, because the field at the first receiver range is missing. In the 2D wedge,
@@ -171,8 +203,13 @@ There are some known weaknesses, which are the same in the Fortran version:
   bathymetry of `test/in/Weymouth3D`, some eigenrays end 50 m away from a receiver at a
   range of 300 m. (In our Fortran version, it is up to 345 m, due to the difference
   explained above.) Beams `g` and `b` don't have this problem.
-- Simple Gaussian beams (`S`) assume that all steps of a ray have the maximum length,
-  so they are inaccurate if the steps are long.
+- Simple Gaussian beams (`S`) spread as if the sound speed was constant, and their wave
+  fronts are plane. So they need more beams than the other types. In the test above, the
+  error is 8 % with 1600 beams instead of 400.
+- Cerveny beams (`R` and `C`) need `Beam->Nimage = 3` close to the bottom. (This was used
+  for the table above. With the default of only one image, the errors are 10 % and 29 %.)
+  With the option `W` for the beam width (WKB), the field is wrong by 80 % or more even
+  without any reflections, and in Nx2D, it is not implemented (the field is zero).
 
 ### OALIB MATLAB Tests
 
