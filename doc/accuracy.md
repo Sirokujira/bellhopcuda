@@ -117,6 +117,23 @@ differ from our Fortran version:
   contributions, if the ray was still in its first step, or if its direction was more
   than 45 degrees away from the direction from the source. Also, rays passing close to
   the source contributed twice or not at all to the receivers there.
+- The size and shape of the beams match the distances between neighboring rays. (The
+  paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
+  these errors when rays are reflected, or the gradient of the sound speed changes:
+  - In 3D, it mixes up the two directions normal to the ray, and loses the sign of the
+    angle by which the ray normals are rotated. This has no effect if the ray stays in a
+    vertical plane. But even then, each reflection rotates the beam by up to about 0.001
+    radians, because tiny errors are amplified. Also, it does not take into account on
+    which side of the ray a receiver is, which matters if the beam is not aligned with
+    the ray normals.
+  - In Nx2D, the effect of the gradient on reflections has the wrong sign if the ray
+    travels back toward the source, or if the surface is curvilinear. Changes of the
+    gradient in X and Y are ignored.
+  - If a boundary is curvilinear, it uses the curvature at a node, instead of the one
+    where the ray is reflected. In Nx2D, the curvature is also wrong if the boundary
+    slopes, except for rays along X or Y. The interpolated normals are not of length 1,
+    so each reflection makes the ray a little slower.
+  - The mixed derivatives of the sound speed are missing for hexahedral SSPs.
 
 Build with `-DBHC_MATCH_FORTRAN=ON` to undo these changes, then all the coverage
 tests match. This is only meant for finding bugs by comparing to the Fortran
@@ -134,10 +151,10 @@ compare:
 
 | Beams                        | Flat 2D, Nx2D | Flat 3D | Wedge 2D | Wedge 3D |
 |------------------------------|--------------:|--------:|---------:|---------:|
-| `G` hat, Cartesian           |          11 % |    11 % |      7 % |      7 % |
+| `G` hat, Cartesian           |          11 % |    11 % |      7 % |      5 % |
 | `B` Gaussian, Cartesian      |          12 % |    13 % |     12 % |      6 % |
-| `g` hat, ray-centered        |         0.6 % |     1 % |    0.1 % |      7 % |
-| `b` Gaussian, ray-centered   |           3 % |     6 % |      3 % |      5 % |
+| `g` hat, ray-centered        |         0.6 % |     1 % |    0.1 % |      4 % |
+| `b` Gaussian, ray-centered   |           3 % |     6 % |      3 % |      4 % |
 | `R` Cerveny, ray-centered    |          10 % |         |          |          |
 | `C` Cerveny, Cartesian       |          29 % |         |          |          |
 
@@ -154,11 +171,6 @@ There are some known weaknesses, which are the same in the Fortran version:
   bathymetry of `test/in/Weymouth3D`, some eigenrays end 50 m away from a receiver at a
   range of 300 m. (In our Fortran version, it is up to 345 m, due to the difference
   explained above.) Beams `g` and `b` don't have this problem.
-- In 3D, the angle by which the ray normals are rotated when a ray is reflected by a
-  sloping boundary is always counted as positive. This affects the shape of the
-  beams, and is the main error of `g` in the 3D wedge. Rounding errors of this angle
-  can also triple with each reflection, so the results of beams which are reflected
-  many times are not reproducible between versions or compilers.
 - Simple Gaussian beams (`S`) assume that all steps of a ray have the maximum length,
   so they are inaccurate if the steps are long.
 
