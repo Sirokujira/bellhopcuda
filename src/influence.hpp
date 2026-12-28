@@ -496,9 +496,12 @@ template<bool R3D> HOST_DEVICE inline real FinalPhase(
 {
     real phaseInt = point.Phase + inflray.phase;
     if(IsAtCaustic<R3D>(inflray, q, true)) {
+#ifdef BHC_MATCH_FORTRAN
         // LP: All 2D influence functions discard point.Phase when this
         // condition is met. Probably a BUG as none of the 3D functions do this.
-        phaseInt = (R3D ? phaseInt : inflray.phase) + REAL_PI / FL(2.0);
+        if constexpr(!R3D) phaseInt = inflray.phase;
+#endif
+        phaseInt += REAL_PI / FL(2.0);
     }
     return phaseInt;
 }
