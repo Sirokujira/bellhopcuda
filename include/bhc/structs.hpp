@@ -482,6 +482,7 @@ template<bool R3D> struct InfluenceRayInfo {
     real qOld;               // LP: Det_QOld in 3D
     VEC23<R3D> rayn1, rayn2; // LP: rayn1 was rn, zn in 2D
     VEC23<R3D> x;
+    real length; // of the ray until the current step, only for SGB
     cpx gamma;
     bool lastValid;
     int32_t kmah;

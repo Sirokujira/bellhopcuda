@@ -612,7 +612,12 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     if constexpr(R3D) {
         inflray.Ratio1 *= STD::sqrt(inflray.Dalpha * inflray.Dbeta) / point0.c;
     } else {
-        if(IsLineSource(Beam)) inflray.Ratio1 = RL(1.0);
+        bool line = IsLineSource(Beam);
+#ifdef BHC_MATCH_FORTRAN
+        // The Fortran version always assumes a point source for this type.
+        if constexpr(CFG::infl::IsSGB()) line = false;
+#endif
+        if(line) inflray.Ratio1 = RL(1.0);
     }
     if(isGaussian) { inflray.Ratio1 /= GaussScaleFactor<R3D>(); }
 
@@ -636,12 +641,8 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     // LP: For all geometric types
     inflray.phase = FL(0.0);
 
-    if constexpr(CFG::infl::IsSGB()) {
-        inflray.qOld = FL(1.0);
-    } else {
-        // LP: For Cartesian types
-        inflray.qOld = QScalar(point0.q); // used to track KMAH index
-    }
+    // LP: For Cartesian types
+    inflray.qOld = QScalar(point0.q); // used to track KMAH index
 
     // LP: For RayCen types
     if constexpr(CFG::infl::IsRayCen()) {
@@ -671,9 +672,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     // LP: For Cerveny
     inflray.kmah = 1;
 
-    if constexpr(CFG::infl::IsSGB()) {
-        inflray.ir = 0;
-    } else if constexpr(CFG::infl::IsGeometric() && CFG::infl::IsCartesian()) {
+    // For SGB
+    inflray.length = RL(0.0);
+
+    if constexpr(
+        CFG::infl::IsSGB() || (CFG::infl::IsGeometric() && CFG::infl::IsCartesian())) {
         // what if never satisfied?
         // what if there is a single receiver (ir = -1 possible)
         // LP: ir is always valid, even if it means not meeting the condition.
@@ -693,6 +696,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
                               // left of rA
         }
     }
+
+#ifdef BHC_MATCH_FORTRAN
+    if constexpr(CFG::infl::IsSGB()) {
+        inflray.qOld = FL(1.0);
+        inflray.ir   = 0;
+    }
+#endif
 
     if constexpr(CFG::infl::IsCerveny() && CFG::infl::IsCartesian() && !R3D) {
         // LP: Partially supported in Nx2D (O3D but not R3D)
@@ -1586,25 +1596,27 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceSGB(
     InfluenceRayInfo<false> &inflray, int32_t is, cpxf *uAllSources, const Position *Pos,
     const BeamStructure<O3D> *Beam, EigenInfo *eigen, const ArrInfo *arrinfo)
 {
-    real w;
-    vec2 x, rayt;
-    cpx tau;
     real RcvrDeclAngle, RcvrAzimAngle;
     ReceiverAngles<false>(RcvrDeclAngle, RcvrAzimAngle, point1.t, inflray);
 
     const real beta = FL(0.98); // Beam Factor
     real a          = FL(-4.0) * STD::log(beta) / SQ(inflray.Dalpha);
     real cn         = inflray.Dalpha * STD::sqrt(a / REAL_PI);
-    real rA         = point0.x.x;
 
+#ifdef BHC_MATCH_FORTRAN
+    real w;
+    vec2 x, rayt;
+    cpx tau;
+    real rA = point0.x.x;
     real rB = point1.x.x;
 
+    // This also adds pi / 2 after the first step.
     real q = point0.q.x;
     IncPhaseIfCaustic<false>(inflray, q, false);
     inflray.qOld = q;
 
     // Loop over bracketed receiver ranges
-    // LP: BUG: See README.md.
+    // LP: BUG: This assumes the ray always travels towards positive R.
     while(STD::abs(rB - rA) > RL(1.0e3) * spacing(rA) && rB > Pos->Rr[inflray.ir]) {
         w    = (Pos->Rr[inflray.ir] - rA) / (rB - rA);
         x    = point0.x + w * (point1.x - point0.x);
@@ -1652,7 +1664,64 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceSGB(
         ++inflray.ir;
         if(inflray.ir >= Pos->NRr) return false;
     }
+#else
+    // If there is only one ray, the beam has no width, as for the other types.
+    if(!(inflray.Dalpha > RL(0.0))) return true;
 
+    // For incoherent runs, the squares are summed up, and this must be 1 for them.
+    if(CFG::run::IsTL() && !IsCoherentRun(Beam)) cn = STD::sqrt(cn);
+
+    // phase shifts at caustics
+    IncPhaseIfCaustic<false>(inflray, point0.q.x, true);
+    inflray.qOld = point0.q.x;
+
+    const real rlen = glm::length(point1.x - point0.x);
+    // if duplicate point in ray, skip to next step along the ray
+    if(IsSmallValue<false>(rlen, point1.x.x, false)) return true;
+
+    const real rA = inflray.x.x; // not point0, as the last step may have been skipped
+    const real rB = point1.x.x;
+    while(true) {
+        const real r = Pos->Rr[inflray.ir];
+        // is r contained in [rA, rB)? Then compute beam influence
+        if(r >= bhc::min(rA, rB) && r < bhc::max(rA, rB)) {
+            const real w        = (r - rA) / (rB - rA);
+            const vec2 x        = point0.x + w * (point1.x - point0.x);
+            const vec2 t        = point0.t + w * (point1.t - point0.t);
+            const real rcp_c    = glm::length(t);
+            const cpx tau       = point0.tau + w * (point1.tau - point0.tau);
+            const real q        = point0.q.x + w * (point1.q.x - point0.q.x);
+            const real phaseInt = FinalPhase<false>(point1, inflray, q);
+
+            for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
+                // ray to rcvr distance
+                real deltaz = Pos->Rz[HasOwnDepths(Beam) ? inflray.ir : iz] - x.y;
+                // The point of the ray which is closest to the receiver: its distance
+                // along the ray from the source, and its distance from the receiver
+                real s   = inflray.length + w * rlen + deltaz * t.y / rcp_c;
+                real cpa = STD::abs(deltaz * t.x) / rcp_c;
+                if(s <= RL(0.0)) continue; // receiver is behind the source
+                // The beam is a Gaussian of the angle, as seen from the source
+                real exponent = a * SQ(STD::atan(cpa / s));
+                // Otherwise, every ray would be an eigenray / arrival.
+                if(!CFG::run::IsTL() && exponent > FL(0.5) * SQ(RL(4.0))) continue;
+                ApplyContribution<CFG, O3D, false>(
+                    uAllSources, inflray.Ratio1 * cn * point1.Amp / STD::sqrt(s),
+                    STD::exp(-exponent), inflray.omega, tau + t.y * deltaz, phaseInt,
+                    RcvrDeclAngle, RcvrAzimAngle, 0, inflray.ir, iz, is, inflray, point1,
+                    Pos, Beam, eigen, arrinfo);
+            }
+        }
+
+        // receiver not bracketed; bump receiver index, inflray.ir, towards rB
+        int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
+        if(ir < 0) break; // go to next step on ray
+        inflray.ir = ir;
+    }
+
+    inflray.length += rlen;
+    inflray.x = point1.x;
+#endif
     return true;
 }
 
