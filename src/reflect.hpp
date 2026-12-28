@@ -91,13 +91,18 @@ HOST_DEVICE inline void InterpolateReflectionCoefficient(
     }
 }
 
+/**
+ * The curvature kappa for Nx2D is positive if the slope of the depth increases with
+ * range.
+ */
 template<bool O3D, bool R3D> HOST_DEVICE inline ReflCurvature<R3D> OceanToRayCurvature(
-    const ReflCurvature<O3D> &rcurv, const Origin<O3D, R3D> &org,
-    [[maybe_unused]] bool isTop)
+    const ReflCurvature<O3D> &rcurv, [[maybe_unused]] const VEC23<O3D> &nBdry,
+    const Origin<O3D, R3D> &org, [[maybe_unused]] bool isTop)
 {
     static_assert(O3D || !R3D, "2D ocean but 3D rays not allowed!");
     if constexpr(O3D && !R3D) {
         ReflCurvature<false> rcurv_out;
+#ifdef BHC_MATCH_FORTRAN
         // mbp: use kappa_xx or z_xx?
         // rcurv_out.kappa = rcurv.z_xx * SQ(org.tradial.x)
         //     + FL(2.0) * rcurv.z_xy * org.tradial.x * org.tradial.y
@@ -106,11 +111,83 @@ template<bool O3D, bool R3D> HOST_DEVICE inline ReflCurvature<R3D> OceanToRayCur
             + FL(2.0) * rcurv.kappa_xy * org.tradial.x * org.tradial.y
             + rcurv.kappa_yy * SQ(org.tradial.y);
         if(isTop) rcurv_out.kappa = -rcurv_out.kappa;
+#else
+        // This needs the curvature of the line where the boundary intersects the plane of
+        // the rays. The formula with kappa_xx etc. is only correct if the boundary does
+        // not slope, or the plane is along x or y.
+        real z_rr = rcurv.z_xx * SQ(org.tradial.x)
+            + FL(2.0) * rcurv.z_xy * org.tradial.x * org.tradial.y
+            + rcurv.z_yy * SQ(org.tradial.y); // second derivative of depth, * nBdry.z
+        real n_r        = nBdry.x * org.tradial.x + nBdry.y * org.tradial.y;
+        rcurv_out.kappa = z_rr * SQ(nBdry.z) / CUBE(STD::sqrt(SQ(n_r) + SQ(nBdry.z)));
+#endif
         return rcurv_out;
     } else {
         return rcurv;
     }
 }
+
+#ifndef BHC_MATCH_FORTRAN
+/**
+ * Reflects p and q of a 3D ray, and the ray normals e1, e2 which they refer to. The
+ * tangent t and the sound speed c of newPoint must already be set.
+ *
+ * Neighboring rays must have the same travel time before and after the reflection at each
+ * point of the boundary, up to second order (see Cerveny, Seismic Ray Theory, section
+ * 4.4). For p and q in the system of the mirrored e1, e2, this results in
+ *   p = p + q S,  S_ij = 2 T_n / c^2 (c_n w_i w_j + c K(u_i, u_j)),  w_i = e_i.n / T_n
+ * where T is the unit ray tangent, n the normal to the boundary, T_n = T.n, c_n the
+ * normal derivative of c, K(u, v) the curvature of the boundary, and u_i = e_i - w_i T
+ * the vector along the boundary to the ray which is shifted by e_i.
+ *
+ * The Fortran version differs from this if the plane of the reflection is not vertical:
+ * - It swaps the rows and columns of p and q (see ComputeDeltaPQ).
+ * - R2 (S_12) has the opposite sign for p_hat, and contains the derivative of c normal to
+ *   the plane of reflection, which has no effect.
+ * - The horizontal directions of T and of the normal to the plane of reflection are used
+ *   in place of directions along the boundary in DMat.
+ * - It loses the sign of the change of phi, and p and q are not mirrored.
+ */
+HOST_DEVICE inline void ReflectBeam3D(
+    const rayPt<true> &oldPoint, rayPt<true> &newPoint, const vec3 &nBdry,
+    const ReflCurvature<true> &rcurv, const vec3 &gradc)
+{
+    const real c = newPoint.c;
+    vec3 rayt    = c * oldPoint.t; // unit tangent to ray
+    vec3 e1, e2;
+    RayNormal_unit(rayt, oldPoint.phi, e1, e2);
+
+    real Tn = glm::dot(rayt, nBdry);
+    vec2 w(glm::dot(e1, nBdry) / Tn, glm::dot(e2, nBdry) / Tn);
+    // LP: z_xx etc. already include the factor to get the distance normal to the boundary
+    // from the depth. The rows / columns of this matrix are x and y.
+    mat2x2 zMat(rcurv.z_xx, rcurv.z_xy, rcurv.z_xy, rcurv.z_yy);
+    mat2x2 uMat(XYCOMP(e1) - w.x * XYCOMP(rayt), XYCOMP(e2) - w.y * XYCOMP(rayt));
+
+    mat2x2 sMat = glm::outerProduct(w, w) * glm::dot(gradc, nBdry)
+        + (glm::transpose(uMat) * zMat * uMat) * c;
+    sMat *= RL(2.0) * Tn / SQ(c);
+
+    newPoint.p = oldPoint.p + oldPoint.q * sMat;
+    newPoint.q = oldPoint.q;
+
+    // The mirrored e1, e2 are not a right-handed system with the reflected tangent, so
+    // invert e1, and with it the first column of p and q. The first row (p_tilde,
+    // q_tilde) is also inverted: this has no effect on the beam, but keeps the sign of
+    // det(q), whose changes are counted as caustics.
+    newPoint.p[0][1] = -newPoint.p[0][1];
+    newPoint.p[1][0] = -newPoint.p[1][0];
+    newPoint.q[0][1] = -newPoint.q[0][1];
+    newPoint.q[1][0] = -newPoint.q[1][0];
+
+    // phi for the mirrored e2: this is e2 = sin(phi) * n1 + cos(phi) * n2, where n1, n2
+    // are the normals for phi = 0
+    vec3 n1, n2;
+    RayNormal_unit(c * newPoint.t, RL(0.0), n1, n2);
+    e2 -= RL(2.0) * glm::dot(e2, nBdry) * nBdry;
+    newPoint.phi = STD::atan2(glm::dot(e2, n1), glm::dot(e2, n2));
+}
+#endif
 
 /**
  * LP: Given that a reflection has occurred, reflect the ray/beam off the top
@@ -138,15 +215,18 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
     if constexpr(O3D) {
         // LP: tBdry is computed here for Nx2D and 3D. It is not only precomputed,
         // but computed differently from this formula, in 2D.
-        tBdry = oldPoint.t - Th * nBdry_ray;
-        tBdry *= RL(1.0) / glm::length(tBdry);
+        tBdry       = oldPoint.t - Th * nBdry_ray;
+        real tBdryl = glm::length(tBdry);
+        // It is zero if the ray is exactly normal to the boundary. Then Tg is zero too.
+        if(tBdryl > RL(0.0)) tBdry *= RL(1.0) / tBdryl;
         // mbp: could also calculate tBdry as +/- of vec2(nBdry.y, -nBdry.x), but need
         // sign
     }
 
     real Tg = glm::dot(oldPoint.t, tBdry); // component of ray tangent, along boundary
 
-    ReflCurvature<R3D> rcurv_ray = OceanToRayCurvature<O3D, R3D>(rcurv, org, isTop);
+    ReflCurvature<R3D> rcurv_ray
+        = OceanToRayCurvature<O3D, R3D>(rcurv, nBdry, org, isTop);
 
     // LP: Incrementing bounce count moved here
     newPoint.NumTopBnc = oldPoint.NumTopBnc + (int)isTop;
@@ -167,6 +247,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
     newPoint.tau = oldPoint.tau;
 
     if constexpr(R3D) {
+#ifdef BHC_MATCH_FORTRAN
         vec3 rayt, rayn1, rayn2, rayt_tilde, rayn1_tilde, rayn2_tilde;
         CalcTangent_Normals(
             oldPoint, o.ccpx.real(), nBdry, rayt, rayn1, rayn2, RL(-1.0)); // incident
@@ -227,7 +308,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
         newPoint.phi = oldPoint.phi;
         CurvatureCorrection3D<true>(
             newPoint, DMat, Tg, Th, cn1jump, cn2jump, csjump, rayn1, rayn2, e1, e2);
+#else
+        ReflectBeam3D(oldPoint, newPoint, nBdry, rcurv_ray, o.gradc);
+#endif
     } else {
+#ifdef BHC_MATCH_FORTRAN
         // incident unit ray tangent and normal
         VEC23<R3D> rayt = o.ccpx.real() * oldPoint.t; // unit tangent to ray
         VEC23<R3D> rayn = vec2(-rayt.y, rayt.x);      // unit normal  to ray
@@ -252,6 +337,19 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
 
         real rm = Tg / Th; // this is tan( alpha ) where alpha is the angle of incidence
         rn += rm * (FL(2.0) * cnjump - rm * csjump) / SQ(o.ccpx.real());
+#else
+        // Same as in ReflectBeam3D. As the rays stay in a plane, e_1.n = T_g (except for
+        // the sign), and u_1 has the length 1 / T_n. So
+        //   rn = S_11 = 2 / (c^2 T_n) (c_n T_g^2 + c kappa)
+        // The signs of T_n, c_n and kappa depend on whether n points up or down, which
+        // cancels out. The formula above is equal to this if n points out of the ocean,
+        // and tBdry to larger ranges. This is always true in 2D. But in Nx2D, n points
+        // down if the top is curvilinear, and tBdry points to the source if the ray does.
+        const real c = o.ccpx.real();
+        real kappa   = nBdry_ray.y < RL(0.0) ? -rcurv_ray.kappa : rcurv_ray.kappa;
+        real cn      = glm::dot(o.gradc, nBdry_ray);
+        real rn      = RL(2.0) * (cn * SQ(c * Tg) + c * kappa) / (CUBE(c) * Th);
+#endif
 
         if(Beam->Type[2] == 'D') {
             rn *= FL(2.0);

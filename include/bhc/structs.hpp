@@ -286,9 +286,9 @@ struct Position {
     real Delta_r, Delta_theta;
     // int32_t *iSz, *iRz; // LP: Not used.
     real *Sx, *Sy; // Source x, y coordinates
-    float *Sz; // Source z coordinates
-    real *Rr; // Receiver r coordinates
-    float *Rz; // Receiver z coordinates
+    float *Sz;     // Source z coordinates
+    real *Rr;      // Receiver r coordinates
+    float *Rz;     // Receiver z coordinates
     // float *ws, *wr; // weights for interpolation LP: Not used.
     real *theta;  // Receiver bearings
     vec2 *t_rcvr; // Receiver directions (cos(theta), sin(theta))
@@ -396,17 +396,22 @@ struct ArrInfo {
 
 template<bool R3D> struct rayPtExtras {};
 template<> struct rayPtExtras<false> {
+    /// These determine the size of the beam, they have no effect on the path of the ray.
+    /// The ray which is launched at an angle larger by dalpha is at the distance
+    /// dalpha * q.x / c0 from this one, where c0 is the sound speed at the source.
     vec2 p, q;
 };
 template<> struct rayPtExtras<true> {
-    // LP: p and q don't actually affect the ray trajectory or results; they are
-    // used to update the corresponding variables for the next step, but that's
-    // never actually used for anything else. There is commented out code which
-    // uses them, as well as additional commented-out variables in this struct,
-    // for 3D Cerveny beams.
-    mat2x2 p, q; // LP: The ROWS of p are p_tilde and p_hat; same for q.
+    /// These determine the size and shape of the beam, they have no effect on the path of
+    /// the ray. The ROWS are p_tilde and p_hat, or q_tilde and q_hat. The columns are the
+    /// components along the ray normals e1 and e2 (see RayNormal). The ray which is
+    /// launched at an elevation larger by dalpha is at the distance dalpha * q_tilde / c0
+    /// from this one, and the one at a bearing larger by dbeta is at the distance
+    /// dbeta * cos(alpha) * q_hat / c0. The sign of q_tilde changes at each reflection.
+    mat2x2 p, q;
     // real DetQ; LP: Precomputed at the start of Influence functions, only used
     // for detecting phase inversions. Changed to compute when needed.
+    /// Angle by which e1 is rotated out of the vertical plane through the ray
     real phi;
     // MSVC warns about rayPt<true> not being aligned for the cpx member
     real dummy;
