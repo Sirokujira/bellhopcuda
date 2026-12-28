@@ -1,6 +1,7 @@
 //
 // Coherent
 // Hat Cartesian specified as G
+HyperBot2D
 KermitRooseveltwedge2d
 KoreanSea_Nx2D
 Munkslice2dHatCart
@@ -15,3 +16,4 @@ TruncatedWedge2d
 // Gaussian Cartesian
 Munkslice2dGaussian
 PenetrableWedgeslice2d
+Seamount2D_side

@@ -49,7 +49,7 @@ public:
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {
         if constexpr(O3D) {
-            ReadVector(
+            ReadVector<O3D, real, PosPrec>(
                 params, params.Pos->theta, params.Pos->Ntheta, ENVFile, Description);
             CheckFix360Sweep(
                 params.Pos->theta, params.Pos->Ntheta, params.Pos->thetaDuplRemoved);

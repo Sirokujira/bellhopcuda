@@ -74,6 +74,7 @@ set(BHC_CUDA_ARCHITECTURES "native" CACHE STRING
 option(BHC_BUILD_EXAMPLES "Build example programs. Requires 2D, 3D, Nx2D all enabled" ON)
 option(BHC_LIMIT_FEATURES "Limit bellhopcxx/bellhopcuda to only features supported by BELLHOP/BELLHOP3D" OFF)
 option(BHC_USE_FLOATS  "Perform all floating-point arithmetic as 32-bit" OFF)
+option(BHC_MATCH_FORTRAN "Undo changes which make results differ from the Fortran version, for testing" OFF)
 
 option(BHC_DIM_ENABLE_2D   "Enable 2D runs" ON)
 option(BHC_DIM_ENABLE_3D   "Enable 3D runs" ON)

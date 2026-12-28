@@ -30,6 +30,7 @@ Key CMake options:
 | `BHC_ENABLE_CUDA` | ON | Build CUDA version |
 | `BHC_USE_FLOATS` | OFF | Use 32-bit floats (default is double) |
 | `BHC_LIMIT_FEATURES` | OFF | Restrict to features in original BELLHOP/BELLHOP3D |
+| `BHC_MATCH_FORTRAN` | OFF | Undo the intentional changes to the results, to compare to the Fortran version |
 | `BHC_DEBUG` | OFF | Enable debug features (uses RelWithDebInfo) |
 | `BHC_DIM_ENABLE_2D/3D/NX2D` | ON | Enable dimensionalities |
 | `BHC_RUN_ENABLE_TL/EIGENRAYS/ARRIVALS` | ON | Enable run types |

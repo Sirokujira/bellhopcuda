@@ -92,8 +92,7 @@ template<bool O3D, int DIM> HOST_DEVICE inline void BeamBoxCrossing(
 #ifdef STEP_DEBUGGING
         printf(
             "Beam box crossing %c %g, hBox = %g\n",
-            (O3D
-                 ? (DIM == 0       ? 'X'
+            (O3D ? (DIM == 0       ? 'X'
                         : DIM == 1 ? 'Y'
                                    : 'Z')
                  : (DIM == 0 ? 'R' : 'Z')),
@@ -352,6 +351,10 @@ template<bool O3D> HOST_DEVICE inline void StepToBdry(
 {
 #ifdef STEP_DEBUGGING
     printf("StepToBdry\n");
+#endif
+#ifdef BHC_MATCH_FORTRAN
+    // Original step due to maximum step size
+    h = Beam->deltas;
 #endif
     x2      = x0 + h * urayt;
     snapDim = -1;
