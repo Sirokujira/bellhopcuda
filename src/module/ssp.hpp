@@ -47,6 +47,8 @@ public:
         ssp->NPts = 2;
         ssp->z[0] = RL(0.0);
         ssp->z[1] = RL(5000.0);
+        // Also needed if the analytic SSP is read, which has no points in the file
+        for(int32_t i = 0; i < 2; ++i) SetDefaultPoint(ssp, i);
 
         ssp->Nr = ssp->Nx = ssp->Ny = 0;
         ssp->Nz                     = ssp->NPts;
@@ -59,7 +61,6 @@ public:
     {
         SSPStructure *ssp         = params.ssp;
         params.Bdry->Bot.hs.Depth = ssp->z[1];
-        for(int32_t i = 0; i < 2; ++i) SetDefaultPoint(ssp, i);
 
         ssp->dirty = true;
         Preprocess(params);
