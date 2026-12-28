@@ -244,7 +244,9 @@ static void CheckSame(
     const std::string &name, const Result &a, const Result &b, double tolerance)
 {
     double diff = Difference(a, b);
-    if(Single) tolerance += 0.003;
+    // Rounding errors change the field by up to 1.6 %. How much of this cancels out here
+    // depends on the compiler, e.g. on whether it uses FMA instructions.
+    if(Single) tolerance += 0.01;
     char what[100];
     std::snprintf(what, sizeof(what), "difference %.1e, allowed %.1e", diff, tolerance);
     Check(diff <= tolerance, name, what);
