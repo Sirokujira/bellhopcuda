@@ -61,6 +61,12 @@ ssp_types = {
     'H': 'hexahedral',
     'A': 'analytic'
 }
+bdry_types = {
+    'V': 'vacuum',
+    'R': 'rigid',
+    'A': 'halfspace',
+    'G': 'grain size'
+}
 
 def should_work(dim, rt, it, st):
     if st in {'P', 'Q'} and dim != 2:
@@ -81,20 +87,23 @@ def write_env_etc(dim, rt, it, st, p, env_name, title):
     print(env_name)
     with open('test/in/' + env_name + '.env', 'w') as envfil:
         envfil.write('\'Gen: ' + title + '\' ! TITLE\n')
-        envfil.write('50.0       ! FREQ (Hz)\n')
+        envfil.write(f"{p['freq']}       ! FREQ (Hz)\n")
         envfil.write('1          ! NMEDIA\n')
-        envfil.write('\'' + st + ('F' if p['trc'] else 'V') + 'W '
+        envfil.write('\'' + st + ('F' if p['trc'] else p['top'][0]) + p['atten']
             + ('~' if p['ati'] else '-')
             + ('B' if p['Nfreq'] > 0 else ' ') + '\'   ! SSP (' + ssp_types[st] 
-            + '), top bc (' + ('file' if p['trc'] else 'vacuum') 
+            + '), top bc (' + ('file' if p['trc'] else bdry_types[p['top'][0]]) 
             + '), atten units, add vol atten, altimetry, dev mode / broadband\n')
+        for line in p['attenlines'] + p['top'][1:]:
+            envfil.write(line + ' /\n')
         envfil.write('0  0.0 5000.0 ! NPts (ignored), Sigma (ignored), bot depth\n')
         if st != 'A':
             if p['ssp']['pts'] is not None:
                 for (z, c) in p['ssp']['pts']:
                     envfil.write('{:6.1f} {:6.1f} /\n'.format(z, c))
             elif p['ssp']['NPts'] == 3:
-                envfil.write('   0.0 1547.0 /\n')
+                water = f" 0.0 1.0 {p['water']}" if p['water'] else ''
+                envfil.write(f'   0.0 1547.0{water} /\n')
                 envfil.write('1234.5 1500.0 /\n')
                 envfil.write('5000.0 1560.0 /\n')
             else:
@@ -105,10 +114,12 @@ def write_env_etc(dim, rt, it, st, p, env_name, title):
                         1547.0 - 47.0 * z / 1234.5,
                         1500.0 + (z - 1234.5) / (5000.0 - 1234.5) * 60.0)
                     envfil.write('{:6.1f} {:6.1f} /\n'.format(z, c))
-        envfil.write('\'' + ('F' if p['brc'] else 'R')
+        envfil.write('\'' + ('F' if p['brc'] else p['bot'][0])
             + ('~' if p['bty'] else '-')
-            + '    \' 0.0  ! bot bc (' + ('file' if p['brc'] else 'rigid')
+            + '    \' 0.0  ! bot bc (' + ('file' if p['brc'] else bdry_types[p['bot'][0]])
             + '), bathymetry, 4 spaces; Sigma (printed but ignored)\n')
+        for line in p['bot'][1:]:
+            envfil.write(line + ' /\n')
         if dim != 2:
             envfil.write(f"{p['NSx']}            ! NSX\n")
             envfil.write(f"{' '.join(map(str, p['Sx']))} /  ! SX(1:NSX) (km)\n")
@@ -126,7 +137,8 @@ def write_env_etc(dim, rt, it, st, p, env_name, title):
         if p['Nfreq'] > 0:
             envfil.write(f"{p['Nfreq']}          ! Nfreq (number of frequencies)\n")
             envfil.write(f"{' '.join(map(str, p['freqVec']))} / ! wideband frequencies (Hz)\n")
-        envfil.write('\'' + rt + it + ('*' if p['SrcBmPat'] else ' ') + 'RR' + dim_ids[dim]
+        envfil.write('\'' + rt + it + ('*' if p['SrcBmPat'] else ' ') + p['source']
+            + p['grid'] + dim_ids[dim] + p['shift']
             + '\'      ! RunType, infl/beam type, beam pat, point source, rectilinear grid, dim\n')
         envfil.write(f"{p['Nalpha']}            ! NBEAMS\n")
         envfil.write(f"{' '.join(map(str, p['alpha']))} /  ! ALPHA1, 2 (degrees)\n")
@@ -138,8 +150,8 @@ def write_env_etc(dim, rt, it, st, p, env_name, title):
         else:
             envfil.write(f"{p['deltas']} 101.0 101.0 5500.0 ! deltas, box X, box Y, box depth\n")
         if it in {'R', 'C'}:
-            envfil.write('\'MS\' 1.0 100.0 0, ! \'Width Curvature\' epsMultiplier rLoop ISINGL (ignored)\n')
-            envfil.write('1 4 \'P\' ! Nimage iBeamWindow Component\n')
+            envfil.write('\'' + p['width'] + p['curvature'] + '\' 1.0 100.0 0, ! \'Width Curvature\' epsMultiplier rLoop ISINGL (ignored)\n')
+            envfil.write(f"{p['Nimage']} 4 '{p['component']}' ! Nimage iBeamWindow Component\n")
     ssp = p['ssp']
     if st in {'Q', 'H'}:
         with open('test/in/' + env_name + '.ssp', 'w') as sspfil:
@@ -183,10 +195,10 @@ def write_env_etc(dim, rt, it, st, p, env_name, title):
         if p[extension]:
             with open('test/in/' + env_name + '.' + extension, 'w') as fil:
                 if dim == 2:
-                    fil.write('\'LS\'\n')
+                    fil.write('\'' + p['bdrytype'] + '\'\n')
                     write_vector(fil, p[extension])
                 else:
-                    fil.write('\'R\'\n')
+                    fil.write('\'' + p['bdrytype3D'] + '\'\n')
                     def write_maybe_subtab(n, v):
                         fil.write(str(n) + '\n')
                         fil.write(' '.join('{:.2f}'.format(x) for x in v))
@@ -242,8 +254,23 @@ def get_default_p(rt):
         'zmin': 0.0,
         'zmax': 5000.0,
     }
+    p['freq'] = 50.0
     p['Nfreq'] = 0
     p['freqVec'] = None
+    p['atten'] = 'W ' # units, volume attenuation
+    p['attenlines'] = [] # parameters of the volume attenuation
+    p['water'] = None # attenuation in the water
+    p['top'] = ['V'] # type, line with parameters
+    p['bot'] = ['R']
+    p['source'] = 'R'
+    p['grid'] = 'R'
+    p['shift'] = ''
+    p['width'] = 'M' # only for Cerveny beams, and the following
+    p['curvature'] = 'S'
+    p['Nimage'] = 1
+    p['component'] = 'P'
+    p['bdrytype'] = 'LS'
+    p['bdrytype3D'] = 'R'
     p['SrcBmPat'] = None
     p['trc'] = None
     p['brc'] = None
@@ -436,6 +463,86 @@ def gen_reverse_tests():
                     create_test_inner(dim, rt, it, st, p, subnames,
                         shouldwork, 'rev', passtxt, failtxt)
 
+def gen_option_tests():
+    '''
+    Options which none of the other tests uses
+    '''
+    for dim in [2, 3, 4]:
+        tests = {}
+        def add(name, it='B', **changes):
+            assert name not in tests
+            tests[name] = (it, changes)
+        def halfspace(cp=1700.0, cs=0.0, rho=1.5, ap=0.5, as_=0.0, z=5000.0):
+            return ['A', f'{z} {cp} {cs} {rho} {ap} {as_}']
+        # Units of the attenuation: value in the water, value in the bottom
+        for unit, (water, bot) in {
+            'N': (1e-5, 0.003), 'F': (1e-3, 0.5), 'M': (1e-4, 0.03),
+            'W': (1e-3, 0.8), 'Q': (3000.0, 30.0), 'L': (1e-4, 0.02),
+        }.items():
+            add('units' + unit, atten=unit + ' ', water=water, bot=halfspace(ap=bot))
+        # Volume attenuation
+        add('thorp', atten='WT', freq=1000.0)
+        add('francoisgarrison', atten='WF', freq=1000.0, attenlines=['10 35 8 1000'])
+        add('biological', atten='WB', freq=1000.0,
+            attenlines=['2', '0 1000 900 3 0.01', '2000 4000 1200 5 0.005'])
+        # Boundaries
+        add('shearslow', bot=halfspace(1800.0, 600.0, 2.0, 0.1, 0.2))
+        add('shearfast', bot=halfspace(3500.0, 1800.0, 2.4, 0.1, 0.2))
+        add('ice', top=halfspace(3000.0, 1400.0, 0.9, 0.3, 1.0, z=0.0))
+        for grainsize in [0.5, 2, 4.7, 7]:
+            add(f'grainsize{grainsize}', bot=['G', f'5000.0 {grainsize}'])
+        for it in ['B', 'G', 'g'] + (['C', 'R'] if dim == 2 else []):
+            add('shift_' + infl_types[it], it, shift='S', bot=halfspace())
+        # Curvilinear boundaries, and bottom with different properties
+        if dim == 2:
+            ranges = [-101.0, -30.0, 0.0, 30.0, 45.0, 101.0]
+            depths = [4800.0, 4500.0, 5000.0, 4000.0, 4200.0, 4900.0]
+            props = [(1600.0, 0.0, 1.4, 0.5, 0.0), (1700.0, 0.0, 1.5, 0.3, 0.0),
+                (1550.0, 0.0, 1.3, 0.2, 0.0), (1650.0, 0.0, 1.5, 0.5, 0.0),
+                (1900.0, 500.0, 2.0, 0.1, 0.2), (1600.0, 0.0, 1.4, 0.5, 0.0)]
+            for t in ['C', 'CS', 'LL', 'CL']:
+                pts = list(zip(ranges, depths))
+                if t[1:] == 'L': pts = [pt + prop for pt, prop in zip(pts, props)]
+                add('bathymetry' + t, bdrytype=t, bty=pts, bot=halfspace())
+        else:
+            # The Fortran version uses uninitialized values in the last row and column.
+            # The rays don't reach them because of the beam box.
+            add('bathymetryC', bdrytype3D='C', bot=halfspace(), bty={
+                'Nx': 5, 'Ny': 4,
+                'Globalx': [-130.0, -12.3, 31.7, 122.0, 130.0],
+                'Globaly': [-130.0, 4.6, 122.0, 130.0],
+                'z': [[4500.0, 4800.0, 4200.0, 4700.0, 4700.0],
+                    [4900.0, 4300.0, 4600.0, 4400.0, 4400.0],
+                    [4600.0, 4500.0, 4900.0, 4800.0, 4800.0],
+                    [4600.0, 4500.0, 4900.0, 4800.0, 4800.0]]
+            })
+        # Cerveny beams. (WKB beams are not implemented in 3D.)
+        for it in {2: ['C', 'R'], 3: [], 4: ['R']}[dim]:
+            name = infl_types[it] + '_'
+            for width in ['F', 'C'] + (['W'] if dim == 2 else []):
+                add(name + 'width' + width, it, width=width)
+            for curvature in ['D', 'Z']:
+                add(name + 'curvature' + curvature, it, curvature=curvature)
+            add(name + 'images', it, Nimage=3)
+            if it == 'R':
+                for component in ['V', 'H']:
+                    add(name + 'component' + component, it, component=component)
+        # Line source and irregular grid of receivers
+        for it in {2: 'CRGgBS', 3: '', 4: 'RGgBS'}[dim]:
+            add('line_' + infl_types[it], it, source='X')
+            # BELLHOP3D writes memory beyond the end of its array to the file
+            if dim == 2: add('irregular_' + infl_types[it], it, grid='I')
+
+        with open(f'genopt_{dims[dim]}_pass.txt', 'w') as passtxt:
+            for name, (it, changes) in tests.items():
+                rt = 'C'
+                p = get_default_p(rt)
+                p['theta'] = [1.0, 361.0]
+                assert changes.keys() <= p.keys()
+                p.update(changes)
+                create_test_inner(dim, rt, it, 'C', p, [dims[dim], name],
+                    True, 'opt', passtxt, None)
+
 def gen_perf_ray_tests():
     for dim in [2, 3, 4]:
         env_name_base = 'genperf_ray' + dims[dim] + '_numrays'
@@ -600,6 +707,7 @@ def gen_perf_arr_tests():
 generators = {
     'coverage': gen_coverage_tests,
     'reverse': gen_reverse_tests,
+    'option': gen_option_tests,
     'perf_ray': gen_perf_ray_tests,
     'perf_tl': gen_perf_tl_tests,
     'perf_arr': gen_perf_arr_tests,
@@ -607,10 +715,10 @@ generators = {
 
 if __name__ == '__main__':
     # The default is what run_all_gen.sh needs
-    kinds = sys.argv[1:] or ['coverage', 'reverse']
+    kinds = sys.argv[1:] or ['coverage', 'reverse', 'option']
     if any(k not in generators for k in kinds):
         print('Usage: python3 gen_tests.py [' + '/'.join(generators) + ' ...]')
-        print('Default: coverage reverse')
+        print('Default: coverage reverse option')
         sys.exit(1)
     for k in kinds:
         generators[k]()
