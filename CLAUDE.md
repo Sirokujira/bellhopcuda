@@ -44,7 +44,7 @@ Key CMake options:
 # Run all generated tests
 ./run_all_gen.sh
 
-# Regenerate test cases
+# Generate the gen_* / genrev_* test cases (not checked in)
 python3 gen_tests.py
 ```
 

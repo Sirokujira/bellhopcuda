@@ -18,7 +18,8 @@
 
 #set -x
 
-memopt="--mem=18G"
+# Set BHC_TEST_MEM if this machine has less memory
+memopt="--mem=${BHC_TEST_MEM:-18G}"
 
 if [[ -z $1 || -z $2 ]]; then
     echo "Usage: ./run_tests.sh (ray/tl/eigen/arr)(2D/3D/Nx2D) tests_list [(nothing)/shouldfail/shouldnotmatch] [ignore/nocompare]"
@@ -66,6 +67,9 @@ fi
 ignore=0
 if [[ $3 == "ignore" || $4 == "ignore" ]]; then
     ignore=1
+    # Some checks run in subshells, so record the failures in a file
+    ignoredfile=$(mktemp)
+    trap 'rm -f "$ignoredfile"' EXIT
 fi
 nocompare=0
 if [[ $3 == "nocompare" || $4 == "nocompare" ]]; then
@@ -91,6 +95,7 @@ check_fail () {
         if [[ $ignore != "1" ]]; then
             exit 1
         fi
+        echo "$3" >> "$ignoredfile"
     fi
 }
 
@@ -111,6 +116,7 @@ m_check_fail () {
         if [[ $ignore != "1" ]]; then
             return 1
         fi
+        echo "$3" >> "$ignoredfile"
     fi
     return 0
 }
@@ -239,5 +245,11 @@ fi
 
 echo ""
 echo "============================="
+if [[ $ignore == "1" && -s $ignoredfile ]]; then
+    numignored=$(sort -u "$ignoredfile" | wc -l)
+    echo "$numignored of $numtests tests had failures, which were ignored"
+    echo "============================="
+    exit 0
+fi
 echo "All $numtests tests $finalmsg successfully"
 echo "============================="

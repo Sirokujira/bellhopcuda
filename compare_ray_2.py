@@ -22,6 +22,8 @@ if sys.version_info.major < 3:
     print('This is a python3 script')
     sys.exit(-1)
 
+from math import isnan, isfinite
+
 print_matches = False
 use_float = False
 if use_float:
@@ -95,6 +97,8 @@ def load_rayfil(f):
     return ret
 
 def compare_floats(cf, ff, cl, fl):
+    if not isfinite(cf) or not isfinite(ff):
+        return cf == ff or (isnan(cf) and isnan(ff))
     if abs(cf - ff) < thresh_abs:
         return True # Ignore relative error if abs error very small
     if (cf == 0.0) != (ff == 0.0):
@@ -202,4 +206,7 @@ if __name__ == '__main__':
                 cxxd = load_rayfil(cxxf)
             compare_raydata(cxxd, ford)
         except FileNotFoundError:
+            if len(sys.argv) == 3:
+                print('{} not found'.format(cxxfile))
+                sys.exit(1)
             print('{} not found, skipping {}'.format(cxxfile, c))
