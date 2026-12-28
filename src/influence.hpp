@@ -372,6 +372,27 @@ template<bool O3D> HOST_DEVICE inline void Compute_eps_pB_qB(
 }
 
 /**
+ * Intensity of a beam, for incoherent and semi-coherent runs
+ */
+HOST_DEVICE inline cpx CervenyIntensity(
+    const cpx &contri, [[maybe_unused]] const cpx &eps,
+    [[maybe_unused]] const InfluenceRayInfo<false> &inflray)
+{
+    cpx intensity = contri * STD::conj(contri);
+#ifndef BHC_MATCH_FORTRAN
+    // The beams are normalized so that the sum of their pressures is right. The sum of
+    // the squares depends on how much the beams overlap. Correct this, based on the
+    // integral of a Gaussian. The result is the same everywhere along the ray.
+    // Not for beam widths (WKB) which are not finite, or if there is only one ray.
+    if(eps.imag() > RL(0.0) && inflray.Dalpha > RL(0.0)) {
+        intensity *= inflray.c0
+            / (inflray.Dalpha * STD::sqrt(FL(0.5) * inflray.freq0 * eps.imag()));
+    }
+#endif
+    return intensity;
+}
+
+/**
  * Calculates a smoothing function based on the h0 hermite cubic
  * x is the point where the function is to be evaluated
  * returns:
@@ -428,7 +449,13 @@ HOST_DEVICE inline vec2 FlipBeamForImage(
 
 HOST_DEVICE inline vec2 FlipNormalForImage(const vec2 &rayn, int32_t image)
 {
-    return vec2(rayn.x, rayn.y * ((image == 2) ? RL(-1.0) : RL(1.0)));
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version flips it twice for the bottom-reflected beam.
+    const bool flip = image == 2;
+#else
+    const bool flip = image != 1;
+#endif
+    return vec2(rayn.x, flip ? -rayn.y : rayn.y);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -804,18 +831,39 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                                      * (inflray.omega * (tau + FL(0.5) * gamma * nSq)
                                         - point1.Phase));
 
+                        // Derivatives of the pressure along the normal and the tangent
                         cpx P_n = -J * inflray.omega * gamma * n * contri;
                         cpx P_s = -J * inflray.omega / c * contri;
+#ifdef BHC_MATCH_FORTRAN
+                        // The Fortran version uses the opposite normal and the direction
+                        // of the true beam for its images, and DOT_PRODUCT conjugates
+                        // its first argument.
                         switch(Beam->Component) {
                         case 'P': // pressure
                             break;
                         case 'V': // vertical component
-                            contri = c * (P_n * point1.t.x + P_s * point1.t.y);
+                            contri = c
+                                * (STD::conj(P_n) * point1.t.x
+                                   + STD::conj(P_s) * point1.t.y);
                             break;
                         case 'H': // horizontal component
                             contri = c * (-P_n * point1.t.y + P_s * point1.t.x);
                             break;
                         }
+#else
+                        vec2 rayn = FlipNormalForImage(rayn1, image);
+                        vec2 rayt = FlipNormalForImage(point1.c * point1.t, image);
+                        switch(Beam->Component) {
+                        case 'P': // pressure
+                            break;
+                        case 'V': // vertical component
+                            contri = P_n * rayn.y + P_s * rayt.y;
+                            break;
+                        case 'H': // horizontal component
+                            contri = P_n * rayn.x + P_s * rayt.x;
+                            break;
+                        }
+#endif
 
                         int32_t kmah = old_kmah;
                         BranchCut<O3D>(qB0, q, kmah, Beam); // Get correct branch of
@@ -827,7 +875,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                         // LP: Non-TL runs not handled correctly.
                         if constexpr(CFG::run::IsTL()) {
                             if(!IsCoherentRun(Beam)) {
-                                contri = contri * STD::conj(contri);
+                                contri = CervenyIntensity(contri, eps1, inflray);
                             }
                         }
                         contri *= Hermite(n, inflray.RadMax, FL(2.0) * inflray.RadMax);
@@ -957,7 +1005,9 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
             // LP: Non-TL not handled correctly.
             if constexpr(CFG::run::IsTL()) {
                 contri = cnst * contri;
-                if(!IsCoherentRun(Beam)) { contri = contri * STD::conj(contri); }
+                if(!IsCoherentRun(Beam)) {
+                    contri = CervenyIntensity(contri, eps0, inflray);
+                }
             }
 
             AddToField<false>(
