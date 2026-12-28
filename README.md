@@ -63,12 +63,13 @@ CMake 3.15 or newer. You may need to update your CMake installation.
 
 ## Current Status
 
-There is an ongoing issue with 3D runs in complex environments falsely
-identifying rays as interacting with receivers, even at very large distances.
-This can lead to errors in all run types except ray runs. We are actively working
-to resolve this issue. This issue affects both CPU
-multithreaded and CUDA modes. It is also present in the original `BELLHOP` /
-`BELLHOP3D` code.
+3D runs with Cartesian beams (types `G` and `B`) used to falsely identify rays as
+interacting with receivers, even at very large distances. This led to errors in all
+run types except ray runs. The main cause of this issue is fixed. Rays which travel
+sideways, relative to the direction from the source, can still contribute to
+receivers which are too far ahead or behind. Ray-centered beams (types `g` and `b`)
+are not affected, see [doc/accuracy.md](doc/accuracy.md). Both issues are also
+present in the original `BELLHOP3D` code.
 
 ## Compilation
 

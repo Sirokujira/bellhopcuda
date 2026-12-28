@@ -1273,10 +1273,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         // it doesn't use inflray.x at all.
         rA = glm::length(XYCOMP(point0.x) - XYCOMP(inflray.xs));
         rB = glm::length(XYCOMP(point1.x) - XYCOMP(inflray.xs));
+#ifdef BHC_MATCH_FORTRAN
+        // This also skips steps which pass the source, if it is in the middle.
         if(IsDuplicatePoint<R3D>(rB, rA, false)) {
             // printf("Skipping is %d bc dupl point 1\n", is);
             return true;
         }
+#endif
         // LP: This is silly logic, see comments in influence3D.f90
         if(is == 0) { inflray.ir = (rB > rA) ? 0 : Pos->NRr - 1; }
     } else {
@@ -1352,6 +1355,23 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         }
     }
 
+    // Receivers are assigned to the ray segments by their range from the source. In 3D,
+    // the ray may come closer to the source (inward) and then go away from it (outward).
+    // If the closest point is within this segment, do these two parts one after the
+    // other, and include all receivers which are closer to the source than this point,
+    // as the beam may be wide enough to reach them.
+    [[maybe_unused]] bool inward = false;
+    bool passing                 = false;
+    const real rEnd              = rB;
+#ifndef BHC_MATCH_FORTRAN
+    if constexpr(R3D) {
+        inward  = glm::dot(XYCOMP(point0.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) < RL(0.0);
+        passing = inward
+            && glm::dot(XYCOMP(point1.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) > RL(0.0);
+        if(passing) rB = RL(0.0);
+    }
+#endif
+
     // compute beam influence for this segment of the ray
     while(true) {
         // is Rr[ir] contained in [rA, rB)? Then compute beam influence
@@ -1386,8 +1406,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                     // with s negative and large We do not want to accept these
                     // contributions--- they have the proper range but are 180 degrees
                     // away from this segment of the ray
+#ifdef BHC_MATCH_FORTRAN
                     // LP: This s value is not reused below
                     // vector to rcvr dotted into vector to ray point
+                    // This is always zero in the first step, so there these contributions
+                    // are accepted. In general, they are not 180 degrees away: the line
+                    // through the segment crosses the ring before and after the point
+                    // closest to the source.
                     real s = glm::dot(
                         XYCOMP(x_rcvr) - XYCOMP(inflray.xs),
                         XYCOMP(x_ray) - XYCOMP(inflray.xs));
@@ -1395,6 +1420,16 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                         // printf("Skip theta b/c s\n");
                         continue;
                     }
+#else
+                    // In general, they are not 180 degrees away: the line through the
+                    // segment crosses the ring before and after the point closest to the
+                    // source. Only accept those on the same side as the segment.
+                    real s = glm::dot(XYCOMP(x_rcvr) - XYCOMP(inflray.xs), XYCOMP(rayt));
+                    if((s < RL(0.0)) != inward) {
+                        // printf("Skip theta b/c s\n");
+                        continue;
+                    }
+#endif
 
                     // calculate z-limits for the beam (could be pre-cacluated for each
                     // itheta)
@@ -1450,8 +1485,17 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
 
         // receiver not bracketed; bump receiver index, inflray.ir, towards rB
         int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
-        if(ir < 0) break; // go to next step on ray
-        inflray.ir = ir;
+        if(ir >= 0) {
+            inflray.ir = ir;
+        } else if(passing) {
+            // Same receivers again, but on the other side of the closest point
+            passing = false;
+            inward  = false;
+            rA      = RL(0.0);
+            rB      = rEnd;
+        } else {
+            break; // go to next step on ray
+        }
     }
 
     inflray.x = point1.x;
