@@ -31,6 +31,7 @@ public:
     virtual void Default(bhcParams<O3D> &params) const override
     {
         memcpy(params.Bdry->Bot.hs.Opt, "R-    ", 6);
+        params.Bdry->Bot.hsx.Sigma = RL(0.0);
     }
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {

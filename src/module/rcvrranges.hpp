@@ -44,7 +44,8 @@ public:
     }
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {
-        ReadVector(params, params.Pos->Rr, params.Pos->NRr, ENVFile, Description2);
+        ReadVector<O3D, real, PosPrec>(
+            params, params.Pos->Rr, params.Pos->NRr, ENVFile, Description2);
     }
     virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
@@ -75,7 +76,7 @@ public:
     {
         Position *Pos = params.Pos;
         if(Pos->RrInKm) {
-            ToMeters(Pos->Rr, Pos->NRr);
+            ToMeters<real, PosPrec>(Pos->Rr, Pos->NRr);
             Pos->RrInKm = false;
         }
 

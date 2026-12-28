@@ -77,15 +77,32 @@ HOST_DEVICE inline bool IsDuplicatePoint(
 /**
  * index of nearest rcvr before normal
  * Compute upper index on rcvr line
- * Assumes Pos->Rr is a vector of equally spaced points
+ * This is the last receiver which is not beyond r, or -1 if r is before all receivers.
  */
 HOST_DEVICE inline int32_t RToIR(real r, const Position *Pos)
 {
+#ifdef BHC_MATCH_FORTRAN
+    // Assumes Pos->Rr is a vector of equally spaced points
     real temp = (r - Pos->Rr[0]) / Pos->Delta_r;
     // LP: Added snapping to deal with floating-point error at the int boundaries.
     if(STD::abs(temp - STD::round(temp)) < RL(1e-6)) { temp = STD::round(temp); }
     // mbp: should be ", -1);"? [LP: for 2D computation of ir1 / irA]
+    // Because of this, the first receiver never gets any contributions.
     return bhc::max(bhc::min((int)temp, Pos->NRr - 1), 0);
+#else
+    // LP: Added snapping to deal with floating-point error at the receivers.
+    r += RL(1e-6) * Pos->Delta_r;
+    if(!(r >= Pos->Rr[0])) return -1; // also if r is NaN
+    int32_t ir = 0;
+    if(Pos->NRr > 1) {
+        // This is the result if the receivers are equally spaced...
+        ir = (int32_t)bhc::min((r - Pos->Rr[0]) / Pos->Delta_r, (real)(Pos->NRr - 1));
+        // ...and if not, search from there.
+        while(ir < Pos->NRr - 1 && Pos->Rr[ir + 1] <= r) ++ir;
+        while(ir > 0 && Pos->Rr[ir] > r) --ir;
+    }
+    return ir;
+#endif
 }
 
 template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void AdjustSigma(
@@ -166,9 +183,8 @@ HOST_DEVICE inline void Compute_N_R_IR(
     real &n, real &r, int32_t &ir, const vec2 &x, const vec2 &normal, real zR,
     const Position *Pos)
 {
-    n = (zR - DEP(x)) / DEP(normal);
-    r = x.x + n * normal.x;
-    // following assumes uniform spacing in Pos->r
+    n  = (zR - DEP(x)) / DEP(normal);
+    r  = x.x + n * normal.x;
     ir = RToIR(r, Pos); // index of receiver
 }
 
@@ -585,6 +601,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
 
     // LP: For RayCen types
     if constexpr(CFG::infl::IsRayCen()) {
+#ifdef BHC_MATCH_FORTRAN
         if constexpr(CFG::infl::IsCerveny()) {
             // mbp: This logic means that the first step along the ray is skipped
             // which is a problem if deltas is very large, e.g. isospeed problems
@@ -594,7 +611,9 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
             inflray.rayn2      = VEC23<R3D>(NAN);
             inflray.x          = VEC23<R3D>(RL(0.0));
             inflray.lastValid  = false;
-        } else {
+        } else
+#endif
+        {
             RayNormalRayCen<R3D>(point0, inflray.rayn1, inflray.rayn2);
             inflray.x = point0.x;
             // LP: Ignored in 3D
@@ -775,9 +794,10 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
  */
 template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCart(
     const rayPt<false> &point0, const rayPt<false> &point1,
-    InfluenceRayInfo<false> &inflray, int32_t is, cpxf *uAllSources, const BdryType *Bdry,
-    const Origin<O3D, false> &org, const SSPStructure *ssp, SSPSegState &iSeg,
-    const Position *Pos, const BeamStructure<O3D> *Beam, ErrState *errState)
+    InfluenceRayInfo<false> &inflray, [[maybe_unused]] int32_t is, cpxf *uAllSources,
+    const BdryType *Bdry, const Origin<O3D, false> &org, const SSPStructure *ssp,
+    SSPSegState &iSeg, const Position *Pos, const BeamStructure<O3D> *Beam,
+    ErrState *errState)
 {
     cpx eps0, eps1, pB0, pB1, qB0, qB1, gamma0, gamma1;
     real zR;
@@ -798,18 +818,24 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
     int32_t old_kmah = inflray.kmah;
     BranchCut<O3D>(qB0, qB1, inflray.kmah, Beam);
 
+#ifdef BHC_MATCH_FORTRAN
     if(is == 0) return true; // LP: Skips the first valid pair.
-    // LP: Assumes rays may never travel left.
-    if(point1.x.x > Pos->Rr[Pos->NRr - 1]) {
-        return false; // LP: Terminates ray.
-    }
+#endif
     real rA = point0.x.x;
     real rB = point1.x.x;
+    // LP: Assumes rays may never travel left.
+#ifdef BHC_MATCH_FORTRAN
+    // This loses the contributions of the step which goes beyond the last receiver.
+    if(rB > Pos->Rr[Pos->NRr - 1]) {
+#else
+    if(rA > Pos->Rr[Pos->NRr - 1]) {
+#endif
+        return false; // LP: Terminates ray.
+    }
     if(IsDuplicatePoint(point0, point1, false))
         return true; // don't process duplicate points
 
     // Compute upper index on rcvr line
-    // Assumes r is a vector of equally spaced points
     int32_t irA = RToIR(rA, Pos);
     int32_t irB = RToIR(rB, Pos);
 
@@ -962,6 +988,10 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
         beamCoordDist = isGaussian ? n1prime + n2prime : bhc::max(n1prime, n2prime);
         sigma         = FL(1.0);
     } else {
+        // At the source, or exactly at a focus. The contribution of a Gaussian beam goes
+        // to zero there, but it can't be computed.
+        if(qFinal == RL(0.0)) return;
+
         // LP: called RadiusMax or l in non-Gaussian
         sigma = sigma_orig = STD::abs(qFinal * inflray.rcp_q0);
         AdjustSigma<CFG, O3D, R3D>(sigma, point0, point1, inflray, Beam);
@@ -1049,7 +1079,13 @@ Step_InfluenceGeoRayCen(
     VEC23<R3D> rayn1, rayn2; // LP: rayn1 was rn, zn in 2D
     RayNormalRayCen<R3D>(point1, rayn1, rayn2);
     if constexpr(!R3D) {
-        if(STD::abs(DEP(rayn1)) < RL(1e-10)) return true;
+        // Skip vertical rays, whose normal does not intersect the line of receivers.
+#ifdef BHC_USE_FLOATS
+        const real threshold = RL(1e-6); // cos(90 degrees) is about 4e-8
+#else
+        const real threshold = RL(1e-10);
+#endif
+        if(STD::abs(DEP(rayn1)) < threshold) return true;
     }
 
     // LP: In 3D hat, non-constant threshold (same as all others) commented out
@@ -1194,6 +1230,31 @@ Step_InfluenceGeoRayCen(
 }
 
 /**
+ * The next receiver range after ir when going towards rB, or -1 if it is not before rB.
+ */
+HOST_DEVICE inline int32_t NextRangeTowards(int32_t ir, real rB, const Position *Pos)
+{
+    if(rB > Pos->Rr[ir]) {
+        if(ir >= Pos->NRr - 1) return -1;
+        ++ir; // bump right
+        if(Pos->Rr[ir] >= rB) return -1;
+    } else {
+        if(ir <= 0) return -1;
+        --ir; // bump left
+#ifdef BHC_MATCH_FORTRAN
+        // The Fortran version loses the contribution to a receiver which is exactly at
+        // rB: it stops before the receiver here, and in the next step, where the receiver
+        // is at rA, it is not in [rB, rA).
+        if(Pos->Rr[ir] <= rB) return -1;
+#else
+        // Unlike above, include rB: the interval is [rB, rA) when traveling left.
+        if(Pos->Rr[ir] < rB) return -1;
+#endif
+    }
+    return ir;
+}
+
+/**
  * Geometric, hat-shaped or Gaussian beams in Cartesian coordintes
  *
  * uAllSources: complex pressure field
@@ -1212,10 +1273,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         // it doesn't use inflray.x at all.
         rA = glm::length(XYCOMP(point0.x) - XYCOMP(inflray.xs));
         rB = glm::length(XYCOMP(point1.x) - XYCOMP(inflray.xs));
+#ifdef BHC_MATCH_FORTRAN
+        // This also skips steps which pass the source, if it is in the middle.
         if(IsDuplicatePoint<R3D>(rB, rA, false)) {
             // printf("Skipping is %d bc dupl point 1\n", is);
             return true;
         }
+#endif
         // LP: This is silly logic, see comments in influence3D.f90
         if(is == 0) { inflray.ir = (rB > rA) ? 0 : Pos->NRr - 1; }
     } else {
@@ -1291,6 +1355,23 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         }
     }
 
+    // Receivers are assigned to the ray segments by their range from the source. In 3D,
+    // the ray may come closer to the source (inward) and then go away from it (outward).
+    // If the closest point is within this segment, do these two parts one after the
+    // other, and include all receivers which are closer to the source than this point,
+    // as the beam may be wide enough to reach them.
+    [[maybe_unused]] bool inward = false;
+    bool passing                 = false;
+    const real rEnd              = rB;
+#ifndef BHC_MATCH_FORTRAN
+    if constexpr(R3D) {
+        inward  = glm::dot(XYCOMP(point0.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) < RL(0.0);
+        passing = inward
+            && glm::dot(XYCOMP(point1.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) > RL(0.0);
+        if(passing) rB = RL(0.0);
+    }
+#endif
+
     // compute beam influence for this segment of the ray
     while(true) {
         // is Rr[ir] contained in [rA, rB)? Then compute beam influence
@@ -1325,8 +1406,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                     // with s negative and large We do not want to accept these
                     // contributions--- they have the proper range but are 180 degrees
                     // away from this segment of the ray
+#ifdef BHC_MATCH_FORTRAN
                     // LP: This s value is not reused below
                     // vector to rcvr dotted into vector to ray point
+                    // This is always zero in the first step, so there these contributions
+                    // are accepted. In general, they are not 180 degrees away: the line
+                    // through the segment crosses the ring before and after the point
+                    // closest to the source.
                     real s = glm::dot(
                         XYCOMP(x_rcvr) - XYCOMP(inflray.xs),
                         XYCOMP(x_ray) - XYCOMP(inflray.xs));
@@ -1334,6 +1420,16 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                         // printf("Skip theta b/c s\n");
                         continue;
                     }
+#else
+                    // In general, they are not 180 degrees away: the line through the
+                    // segment crosses the ring before and after the point closest to the
+                    // source. Only accept those on the same side as the segment.
+                    real s = glm::dot(XYCOMP(x_rcvr) - XYCOMP(inflray.xs), XYCOMP(rayt));
+                    if((s < RL(0.0)) != inward) {
+                        // printf("Skip theta b/c s\n");
+                        continue;
+                    }
+#endif
 
                     // calculate z-limits for the beam (could be pre-cacluated for each
                     // itheta)
@@ -1388,17 +1484,18 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         }
 
         // receiver not bracketed; bump receiver index, inflray.ir, towards rB
-        int32_t irTT;
-        if(rB > Pos->Rr[inflray.ir]) {
-            if(inflray.ir >= Pos->NRr - 1) break; // go to next step on ray
-            irTT = inflray.ir + 1;                // bump right
-            if(Pos->Rr[irTT] >= rB) break;        // go to next step on ray
+        int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
+        if(ir >= 0) {
+            inflray.ir = ir;
+        } else if(passing) {
+            // Same receivers again, but on the other side of the closest point
+            passing = false;
+            inward  = false;
+            rA      = RL(0.0);
+            rB      = rEnd;
         } else {
-            if(inflray.ir <= 0) break;     // go to next step on ray
-            irTT = inflray.ir - 1;         // bump left
-            if(Pos->Rr[irTT] <= rB) break; // go to next step on ray
+            break; // go to next step on ray
         }
-        inflray.ir = irTT;
     }
 
     inflray.x = point1.x;
@@ -1463,7 +1560,9 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceSGB(
                 // incoherent, semi-coherent, and arrivals.
                 real cpa = STD::abs(deltaz * (rB - rA))
                     / STD::sqrt(SQ(rB - rA) + SQ(point1.x.y - point0.x.y));
-                real ds       = STD::sqrt(SQ(deltaz) - SQ(cpa));
+                // Due to rounding, this difference can be negative if the ray is
+                // horizontal.
+                real ds       = STD::sqrt(bhc::max(SQ(deltaz) - SQ(cpa), RL(0.0)));
                 real sx1      = sint + ds;
                 real thet     = STD::atan(cpa / sx1);
                 cpx delay     = tau + rayt.y * deltaz;

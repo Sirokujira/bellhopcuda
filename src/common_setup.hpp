@@ -320,17 +320,19 @@ template<typename REAL> HOST_DEVICE inline void CheckFix360Sweep(
     }
 }
 
-template<typename REAL> inline void ToMeters(REAL *&x, int32_t &Nx)
+/// PREC is the type used for the arithmetic.
+template<typename REAL, typename PREC = REAL> inline void ToMeters(REAL *&x, int32_t &Nx)
 {
-    for(int32_t i = 0; i < Nx; ++i) x[i] *= FL(1000.0);
+    for(int32_t i = 0; i < Nx; ++i) x[i] = (PREC)x[i] * (PREC)(1000);
 }
 
 /**
  * If x[2] == -999.9 then subtabulation is performed
  * i.e., a vector is generated with Nx points in [x[0], x[1]]
  * If x[1] == -999.9 then x[0] is repeated into x[1]
+ * PREC is the type used for the arithmetic.
  */
-template<typename REAL> inline void SubTab(REAL *x, int32_t Nx)
+template<typename REAL, typename PREC = REAL> inline void SubTab(REAL *x, int32_t Nx)
 {
     CHECK_REAL_T();
     // LP: Must be literals in the type of REAL. (double)(0.01f) != 0.01 and
@@ -353,14 +355,14 @@ template<typename REAL> inline void SubTab(REAL *x, int32_t Nx)
     if(Nx >= 3) {
         if(STD::abs(x[2] - minus999) < pointohone) {
             if(STD::abs(x[1] - minus999) < pointohone) x[1] = x[0];
-            REAL deltax = (x[1] - x[0]) / (REAL)(Nx - 1);
-            REAL x0     = x[0];
+            PREC deltax = ((PREC)x[1] - (PREC)x[0]) / (PREC)(Nx - 1);
+            PREC x0     = (PREC)x[0];
             for(int32_t i = 0; i < Nx; ++i) {
                 // LP: gfortran emits AVX-512 FMA instructions here. Without an
                 // FMA, the resulting receiver range positions are slightly
                 // different at bondaries, leading to inconsistencies later
-                // x[i] = x0 + (REAL)i * deltax;
-                x[i] = STD::fma((REAL)i, deltax, x0);
+                // x[i] = x0 + (PREC)i * deltax;
+                x[i] = STD::fma((PREC)i, deltax, x0);
             }
         }
     }
@@ -424,9 +426,19 @@ template<typename REAL> inline void UnSubTab(
 }
 
 /**
+ * Source x / y, receiver ranges, and receiver bearings are single precision in the
+ * Fortran version.
+ */
+#ifdef BHC_MATCH_FORTRAN
+using PosPrec = float;
+#else
+using PosPrec = real;
+#endif
+
+/**
  * Read a vector x
  */
-template<bool O3D, typename REAL> inline void ReadVector(
+template<bool O3D, typename REAL, typename PREC = REAL> inline void ReadVector(
     bhcParams<O3D> &params, REAL *&x, int32_t &Nx, LDIFile &ENVFile,
     const char *Description)
 {
@@ -438,7 +450,8 @@ template<bool O3D, typename REAL> inline void ReadVector(
     x[2] = FL(-999.9);
     LIST(ENVFile);
     ENVFile.Read(x, Nx);
-    SubTab(x, Nx);
+    for(int32_t i = 0; i < Nx; ++i) x[i] = (PREC)x[i];
+    SubTab<REAL, PREC>(x, Nx);
     Sort(x, Nx);
 }
 

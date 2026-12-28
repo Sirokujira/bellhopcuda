@@ -195,6 +195,9 @@ function(bhc_add_libs_exes type_name gen_extension addl_sources addl_includes ad
     if(BHC_LIMIT_FEATURES)
         target_compile_definitions(${objlibname} PRIVATE BHC_LIMIT_FEATURES=1)
     endif()
+    if(BHC_MATCH_FORTRAN)
+        target_compile_definitions(${objlibname} PRIVATE BHC_MATCH_FORTRAN=1)
+    endif()
     add_gen_template_defs(${objlibname})
     # Targets using object library
     add_library(${exename}lib SHARED $<TARGET_OBJECTS:${objlibname}>)

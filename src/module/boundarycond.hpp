@@ -34,9 +34,12 @@ public:
 
     virtual void SetupPre(bhcParams<O3D> &params) const override
     {
-        HSInfo &hs = GetBdry(params).hs;
+        HSInfo &hs   = GetBdry(params).hs;
+        HSExtra &hsx = GetBdry(params).hsx;
+        hs.alphaR = hs.betaR = hs.alphaI = hs.betaI = RL(0.0);
         hs.cP = hs.cS = hs.rho = FL(0.0);
-        params.fT              = RL(1.0e20);
+        hsx.zTemp = hsx.Mz = RL(0.0);
+        params.fT          = RL(1.0e20);
     }
 
     virtual void Default(bhcParams<O3D> &) const override {}

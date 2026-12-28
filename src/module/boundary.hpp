@@ -709,11 +709,18 @@ private:
 
                     vec3 n = vec3(-mx, -my, RL(1.0)); // this is a normal to the surface
 
-                    if(ix < NPts.x - 1 && iy < NPts.y - 1) {
-                        // xx term
-                        // this is the angle at each node
-                        bd->bd[(ix)*NPts.y + iy].phi_xx = STD::atan2(n.z, n.x);
+                    // Needed for all nodes: the curvatures below are the differences
+                    // to the next node. (The Fortran version skips the last row and
+                    // column, and then uses their uninitialized values.)
+                    // xx term
+                    // this is the angle at each node
+                    bd->bd[(ix)*NPts.y + iy].phi_xx = STD::atan2(n.z, n.x);
 
+                    // yy term
+                    // this is the angle at each node
+                    bd->bd[(ix)*NPts.y + iy].phi_yy = STD::atan2(n.z, n.y);
+
+                    if(ix < NPts.x - 1 && iy < NPts.y - 1) {
                         // xy term
                         tvec = bd->bd[(ix + 1) * NPts.y + iy + 1].x
                             - bd->bd[(ix)*NPts.y + iy].x;
@@ -722,10 +729,6 @@ private:
                         // this is the angle at each node
                         bd->bd[(ix)*NPts.y + iy].phi_xy
                             = STD::atan2(n.z, n.x * tvec.x + n.y * tvec.y);
-
-                        // yy term
-                        // this is the angle at each node
-                        bd->bd[(ix)*NPts.y + iy].phi_yy = STD::atan2(n.z, n.y);
                     }
 
                     bd->bd[(ix)*NPts.y + iy].Noden_unscaled = n;
@@ -753,6 +756,9 @@ private:
                 bd->bd[ii].n[0] = -NegTop * bd->bd[ii].t[1];
                 bd->bd[ii].n[1] = NegTop * bd->bd[ii].t[0];
             }
+            // Needed for the curvature of the last segment, which is zero then. (The
+            // Fortran version uses the uninitialized value.)
+            if(NPts >= 2) bd->bd[NPts - 1].Dx = bd->bd[NPts - 2].Dx;
         }
 
         if(bd->type[0] == 'C') {
@@ -821,8 +827,8 @@ private:
                         Len = STD::sqrt(SQ(tvec.y) + SQ(tvec.z));
                         // this is curvature = dphi/ds
                         bd->bd[ix * NPts.y + iy].kappa_yy
-                            = (bd->bd[(ix)*NPts.y + iy + 1].phi_xx
-                               - bd->bd[(ix)*NPts.y + iy].phi_xx)
+                            = (bd->bd[(ix)*NPts.y + iy + 1].phi_yy
+                               - bd->bd[(ix)*NPts.y + iy].phi_yy)
                             / Len;
 
                         // introduce Len factor per Eq. 4.4.18 in Cerveny's book

@@ -23,57 +23,12 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 // Also checks that errors during the run are returned, not thrown in another thread.
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
-#include <functional>
 #include <cstring>
-#include <iostream>
-#include <string>
 #include <thread>
-#include <vector>
 
-#include <bhc/bhc.hpp>
-
-using bhc::real;
-template<bool O3D> using Setup = std::function<void(bhc::bhcParams<O3D> &)>;
-
-static std::string messages;
-static std::atomic<bool> completed;
-static int failed = 0;
-
-static void OutputCallback(const char *message)
-{
-    messages += std::string(message) + "\n";
-}
-static void PrtCallback(const char *) {}
-static void CompletedCallback() { completed = true; }
-
-static void Check(bool ok, const std::string &name, const std::string &what)
-{
-    std::cout << (ok ? "pass " : "FAIL ") << name << ": " << what << "\n";
-    if(!ok) {
-        std::cout << messages;
-        ++failed;
-    }
-    messages.clear();
-}
-
-static bhc::bhcInit GetInit(const char *FileRoot)
-{
-    bhc::bhcInit init;
-    init.FileRoot          = FileRoot;
-    init.numThreads        = 1;
-    init.outputCallback    = OutputCallback;
-    init.prtCallback       = PrtCallback;
-    init.completedCallback = CompletedCallback;
-    return init;
-}
-
-template<typename REAL> static void Fill(REAL *arr, int32_t n, real first, real step)
-{
-    for(int32_t i = 0; i < n; ++i) arr[i] = first + step * (real)i;
-}
+#include "testlib.hpp"
 
 /// Coherent TL run, on top of the defaults (5000 m deep, constant sound speed)
 template<bool O3D> static void BaseSetup(bhc::bhcParams<O3D> &params)
@@ -103,47 +58,6 @@ template<bool O3D> static void BaseSetup(bhc::bhcParams<O3D> &params)
     }
     params.Beam->rangeInKm = true;
     params.Beam->deltas    = 100;
-}
-
-struct Result {
-    bool ok = false;
-    std::vector<bhc::cpxf> field;
-};
-
-template<bool O3D, bool R3D> static Result Run(
-    const char *FileRoot, const Setup<O3D> &setup, const char *writeRoot)
-{
-    Result res;
-    bhc::bhcParams<O3D> params;
-    bhc::bhcOutputs<O3D, R3D> outputs;
-    if(!bhc::setup(GetInit(FileRoot), params, outputs)) return res;
-    if(setup) setup(params);
-    res.ok = bhc::run(params, outputs);
-    if(res.ok) {
-        const bhc::Position *Pos = params.Pos;
-        size_t n = (size_t)Pos->NSz * Pos->Ntheta * Pos->NRz_per_range * Pos->NRr;
-        res.field.assign(outputs.uAllSources, outputs.uAllSources + n);
-        if(writeRoot != nullptr) res.ok = bhc::writeenv(params, writeRoot);
-    }
-    bhc::finalize(params, outputs);
-    return res;
-}
-
-/// Largest difference, relative to the largest value
-static double Difference(const Result &a, const Result &b)
-{
-    if(!a.ok || !b.ok || a.field.size() != b.field.size()) return INFINITY;
-    double largest = 0, diff = 0;
-    for(size_t i = 0; i < a.field.size(); ++i) {
-        double d = std::hypot(
-            (double)a.field[i].real() - (double)b.field[i].real(),
-            (double)a.field[i].imag() - (double)b.field[i].imag());
-        if(!std::isfinite(d)) return INFINITY;
-        diff    = std::max(diff, d);
-        largest = std::max(
-            largest, std::hypot((double)a.field[i].real(), (double)a.field[i].imag()));
-    }
-    return diff / largest;
 }
 
 template<bool O3D, bool R3D> static void Test(
@@ -328,6 +242,32 @@ int main()
         params.bdinfo->bot.bd[3].x   = bhc::vec2(20, 4000);
         params.bdinfo->bot.rangeInKm = true;
     });
+    Test<false, false>("bottom_halfspace", [](bhc::bhcParams<false> &params) {
+        params.Bdry->Bot.hs.bc     = 'A';
+        params.Bdry->Bot.hs.alphaR = 1700; // The default of the other properties is 0
+        params.Bdry->Bot.hs.rho    = 1.5;
+    });
+    // The first and last segments are flat, because the file is read as if the bottom
+    // continues with the same depth
+    Test<false, false>("bathymetry_curvilinear", [](bhc::bhcParams<false> &params) {
+        bhc::extsetup_bathymetry(params, 6, 0);
+        const real r[] = {-20, 0, 3, 6, 8, 20},
+                   z[] = {4500, 4500, 4000, 4200, 4500, 4500};
+        for(int32_t i = 0; i < 6; ++i) params.bdinfo->bot.bd[i].x = bhc::vec2(r[i], z[i]);
+        params.bdinfo->bot.type[0]   = 'C';
+        params.bdinfo->bot.rangeInKm = true;
+    });
+    Test<true, true>("bathymetry_curvilinear_3d", [](bhc::bhcParams<true> &params) {
+        bhc::extsetup_bathymetry(params, {5, 4}, 0);
+        // No rays along the edges, where rounding would matter
+        const real x[] = {-12, -7, 1, 5, 12}, y[] = {-12, -4, 4, 12};
+        for(int32_t i = 0; i < 5 * 4; ++i) {
+            real xi = x[i / 4], yi = y[i % 4];
+            params.bdinfo->bot.bd[i].x = bhc::vec3(xi, yi, 4500 - 10 * xi + 3 * xi * yi);
+        }
+        params.bdinfo->bot.type[0]   = 'C';
+        params.bdinfo->bot.rangeInKm = true;
+    });
     Test<false, false>("ssp_linear", [](bhc::bhcParams<false> &params) {
         // Not an extsetup function, see the documentation of extsetup_ssp_quad
         params.ssp->Type = 'C';
@@ -338,6 +278,10 @@ int main()
             params.ssp->rho[i]    = 1;
             params.ssp->betaR[i] = params.ssp->alphaI[i] = params.ssp->betaI[i] = 0;
         }
+        params.ssp->dirty = true;
+    });
+    Test<false, false>("ssp_analytic", [](bhc::bhcParams<false> &params) {
+        params.ssp->Type  = 'A';
         params.ssp->dirty = true;
     });
     Test<false, false>("ssp_quad", [](bhc::bhcParams<false> &params) {
@@ -389,10 +333,5 @@ int main()
     TestSetupError<true, true>();
     TestSetupError<true, false>();
 
-    if(failed > 0) {
-        std::cout << failed << " failed\n";
-        return 1;
-    }
-    std::cout << "All passed\n";
-    return 0;
+    return Finish();
 }

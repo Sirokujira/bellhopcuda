@@ -51,8 +51,10 @@ public:
     virtual void Read(bhcParams<O3D> &params, LDIFile &ENVFile, HSInfo &) const override
     {
         if constexpr(O3D) {
-            ReadVector(params, params.Pos->Sx, params.Pos->NSx, ENVFile, DescriptionX);
-            ReadVector(params, params.Pos->Sy, params.Pos->NSy, ENVFile, DescriptionY);
+            ReadVector<O3D, real, PosPrec>(
+                params, params.Pos->Sx, params.Pos->NSx, ENVFile, DescriptionX);
+            ReadVector<O3D, real, PosPrec>(
+                params, params.Pos->Sy, params.Pos->NSy, ENVFile, DescriptionY);
         } else {
             Default(params);
         }
@@ -106,8 +108,8 @@ public:
     {
         if(params.Pos->SxSyInKm) {
             params.Pos->SxSyInKm = false;
-            ToMeters(params.Pos->Sx, params.Pos->NSx);
-            ToMeters(params.Pos->Sy, params.Pos->NSy);
+            ToMeters<real, PosPrec>(params.Pos->Sx, params.Pos->NSx);
+            ToMeters<real, PosPrec>(params.Pos->Sy, params.Pos->NSy);
         }
     }
     virtual void Finalize(bhcParams<O3D> &params) const override
