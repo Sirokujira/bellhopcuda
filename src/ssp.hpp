@@ -298,9 +298,18 @@ HOST_DEVICE inline void Hexahedral(SSP_3D_FN_ARGS)
     o.cxx = RL(0.0);
     o.cyy = RL(0.0);
     o.czz = RL(0.0);
+#ifdef BHC_MATCH_FORTRAN
     o.cxy = RL(0.0);
     o.cxz = RL(0.0);
     o.cyz = RL(0.0);
+#else
+    // The mixed derivatives of a trilinear function are not zero
+    real delta_x = ssp->Seg.x[iSeg.x + 1] - ssp->Seg.x[iSeg.x];
+    real delta_y = ssp->Seg.y[iSeg.y + 1] - ssp->Seg.y[iSeg.y];
+    o.cxy        = ((c22 - c12) - (c21 - c11)) / (delta_x * delta_y);
+    o.cxz        = (cz2 - cz1) / delta_x;
+    o.cyz        = ((cz21 - cz11) + s1 * ((cz22 - cz12) - (cz21 - cz11))) / delta_y;
+#endif
 
     // linear interpolation for density
     LinInterpDensity(x.z, ssp, iSeg, o.rho);

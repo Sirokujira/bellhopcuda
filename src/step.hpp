@@ -480,6 +480,7 @@ template<bool R3D> HOST_DEVICE inline void UpdateRayPQ(
     ray1.q = ray0.q + h * pq.q;
 }
 
+#ifdef BHC_MATCH_FORTRAN
 /**
  * LP: Set DMat to zeros to get non-reflect version.
  */
@@ -585,6 +586,7 @@ HOST_DEVICE inline void CalcTangent_Normals(
     rayn1 = -glm::cross(rayt, rayn2); // ray tangent x refl. plane normal is first ray
                                       // normal
 }
+#endif
 
 /**
  * correct p-q due to jumps in the gradient of the sound speed
@@ -594,6 +596,7 @@ template<bool R3D> HOST_DEVICE inline void CurvatureCorrection(
     const SSPSegState &iSeg0)
 {
     if constexpr(R3D) {
+#ifdef BHC_MATCH_FORTRAN
         vec3 nBdry(RL(0.0), RL(0.0), RL(0.0));
         // what if we cross iSeg.x, iSeg.y, or iSeg.z at the same time?
         if(iSeg.z != iSeg0.z) {
@@ -625,7 +628,25 @@ template<bool R3D> HOST_DEVICE inline void CurvatureCorrection(
 
         CurvatureCorrection3D<false>(
             ray, mat2x2(RL(0.0)), Tg, Th, cn1jump, cn2jump, csjump, rayn1, rayn2, e1, e2);
+#else
+        // The second derivative of c normal to an interface is an impulse there. Its
+        // integral along the ray is the jump of the first derivative, divided by the
+        // component of the unit ray tangent normal to the interface.
+        // The Fortran version swaps the rows and columns of p and q (see ComputeDeltaPQ),
+        // and only handles one of the interfaces if there are several.
+        vec3 rayt = ray.c * ray.t; // unit tangent to ray
+        vec3 e1, e2;
+        RayNormal_unit(rayt, ray.phi, e1, e2);
+        const bool crossed[3] = {iSeg.x != iSeg0.x, iSeg.y != iSeg0.y, iSeg.z != iSeg0.z};
+        for(int32_t dim = 0; dim < 3; ++dim) {
+            if(!crossed[dim] || rayt[dim] == RL(0.0)) continue;
+            vec2 en(e1[dim], e2[dim]);
+            ray.p -= ray.q * glm::outerProduct(en, en)
+                * (gradcjump[dim] / (SQ(ray.c) * rayt[dim]));
+        }
+#endif
     } else {
+#ifdef BHC_MATCH_FORTRAN
         // LP: Nx2D only:
         // mbp: this needs modifying like the full 3D version to handle jumps in the x-y
         // direction
@@ -648,6 +669,18 @@ template<bool R3D> HOST_DEVICE inline void CurvatureCorrection(
 
         rn    = rm * (FL(2.0) * cnjump - rm * csjump) / ray.c;
         ray.p = ray.p - ray.q * rn;
+#else
+        // Same as in 3D. In Nx2D, an interface in x or y is one in range.
+        const bool crossed[2]
+            = {iSeg.r != iSeg0.r || iSeg.x != iSeg0.x || iSeg.y != iSeg0.y,
+               iSeg.z != iSeg0.z};
+        for(int32_t dim = 0; dim < 2; ++dim) {
+            if(!crossed[dim] || ray.t[dim] == RL(0.0)) continue;
+            // The component of the ray normal is that of the tangent in the other
+            // dimension
+            ray.p -= ray.q * (gradcjump[dim] * SQ(ray.t[1 - dim]) / (ray.c * ray.t[dim]));
+        }
+#endif
     }
 }
 
@@ -802,8 +835,13 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Step(
     EvaluateSSP<CFG, O3D, R3D>(ray2.x, ray2.t, o2, org, ssp, iSeg, errState);
     ray2.c = o2.ccpx.real();
 
+#ifdef BHC_MATCH_FORTRAN
+    // This ignores interfaces in x and y in Nx2D
     if(iSeg.z != iSeg0.z || (!R3D && !O3D && iSeg.r != iSeg0.r)
        || (R3D && (iSeg.x != iSeg0.x || iSeg.y != iSeg0.y))) {
+#else
+    if(iSeg.z != iSeg0.z || iSeg.r != iSeg0.r || iSeg.x != iSeg0.x || iSeg.y != iSeg0.y) {
+#endif
         VEC23<R3D> gradcjump = o2.gradc - o0.gradc;
         CurvatureCorrection<R3D>(ray2, gradcjump, iSeg, iSeg0);
     }
