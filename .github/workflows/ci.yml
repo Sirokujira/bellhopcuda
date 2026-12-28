@@ -346,6 +346,20 @@ jobs:
           if ((Get-Item DickinsB.shd).Length -eq 0) { Write-Error "empty shd"; exit 1 }
           if (-not (Select-String -Path DickinsB.prt -Pattern "Dickins seamount" -Quiet)) { exit 1 }
 
+      - name: Test — library extsetup functions, accuracy (exact solutions)
+        run: |
+          foreach ($t in "extsetup", "accuracy") {
+            cl /nologo /std:c++17 /O2 /EHsc /utf-8 /DBHC_DLL_IMPORT=1 /Iinclude /Iglm `
+              "test/$t.cpp" /Fo:smoke/ "/Fe:bin/test_$t.exe" /link bin/bellhopcxxlib.lib
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Set-Location smoke
+          foreach ($t in "extsetup", "accuracy") {
+            & "$env:GITHUB_WORKSPACE\bin\test_$t.exe"
+            Write-Host ("$t exit code: 0x{0:X8}" -f $LASTEXITCODE)
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4
         with:
