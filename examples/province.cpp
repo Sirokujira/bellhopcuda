@@ -59,8 +59,8 @@ void FlatBoundary3D(
     Boundary.NPts[0]   = (int)GridX.size();
     Boundary.NPts[1]   = (int)GridY.size();
 
-    for(auto iy = 0; iy < GridY.size(); ++iy) {
-        for(auto ix = 0; ix < GridX.size(); ++ix) {
+    for(size_t iy = 0; iy < GridY.size(); ++iy) {
+        for(size_t ix = 0; ix < GridX.size(); ++ix) {
             Boundary.bd[ix * GridY.size() + iy].x.x = GridX[ix];
             Boundary.bd[ix * GridY.size() + iy].x.y = GridY[iy];
             Boundary.bd[ix * GridY.size() + iy].x.z = Depth;

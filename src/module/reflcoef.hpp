@@ -67,6 +67,7 @@ public:
         }
         LIST(xRCFile);
         xRCFile.Read(refltb->NPts);
+        CheckCount(params, s_points, refltb->NPts, 2);
         trackallocate(params, "reflection coefficients", refltb->r, refltb->NPts);
 
         LIST(xRCFile);
@@ -78,23 +79,14 @@ public:
         refltb->inDegrees = true;
     }
 
-    virtual void Write(bhcParams<O3D> &params, LDOFile &) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &) const override
     {
         ReflectionInfoTopBot *refltb = GetReflTopBot(params);
-        PrintFileEmu &PRTFile        = GetInternal(params)->PRTFile;
         if(!IsFile(params)) return;
 
-        LDOFile xRCFile;
+        LDOFile xRCFile(GetInternal(params));
         xRCFile.setStyle(LDOFile::Style::WRITTEN_BY_HAND);
         xRCFile.open(GetInternal(params)->FileRoot + s_extension);
-        if(!xRCFile.good()) {
-            PRTFile << s_RC << "File = " << GetInternal(params)->FileRoot << s_extension
-                    << "\n";
-            EXTERR(
-                "WriteReflectionCoefficient: Unable to open new %s Reflection "
-                "Coefficient file",
-                s_TopBottom);
-        }
 
         xRCFile << refltb->NPts;
         xRCFile.write("! " BHC_PROGRAMNAME "- ");
@@ -109,6 +101,7 @@ public:
             xRCFile << (refltb->r[itheta].phi * RadDeg);
             xRCFile << '\n';
         }
+        xRCFile.close();
     }
 
     void ExtSetup(bhcParams<O3D> &params, int32_t NPts) const
@@ -134,6 +127,7 @@ public:
         if(!IsFile(params)) return;
         ReflectionInfoTopBot *refltb = GetReflTopBot(params);
 
+        CheckCount(params, s_points, refltb->NPts, 2);
         if(!monotonic(
                &refltb->r[0].theta, refltb->NPts, sizeof(ReflectionCoef) / sizeof(real),
                0)) {
@@ -199,6 +193,7 @@ private:
     bool IsFile(bhcParams<O3D> &params) const { return GetModeFlag(params) == 'F'; }
     constexpr static const char *s_topbottom = ISTOP ? "top   " : "bottom";
     constexpr static const char *s_TopBottom = ISTOP ? "Top" : "Bottom";
+    constexpr static const char *s_points    = "reflection coefficient points";
     constexpr static const char *s_extension = ISTOP ? ".trc" : ".brc";
     constexpr static const char *s_RC        = ISTOP ? "TRC" : "BRC";
 };

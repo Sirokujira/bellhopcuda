@@ -68,7 +68,8 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/glm/glm/common.hpp")
 endif()
 
 option(BHC_ENABLE_CUDA "Build CUDA version in addition to C++ version" ON)
-option(CUDA_ALL_ARCHES "Build CUDA device code for all GPUs in system, not just newest one" OFF)
+set(BHC_CUDA_ARCHITECTURES "native" CACHE STRING
+    "GPU architectures to build CUDA code for, e.g. \"70\" or \"75;86\", or \"native\" for the GPUs in this system")
 
 option(BHC_BUILD_EXAMPLES "Build example programs. Requires 2D, 3D, Nx2D all enabled" ON)
 option(BHC_LIMIT_FEATURES "Limit bellhopcxx/bellhopcuda to only features supported by BELLHOP/BELLHOP3D" OFF)

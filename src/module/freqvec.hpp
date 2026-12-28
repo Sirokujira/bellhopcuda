@@ -61,7 +61,7 @@ public:
             Default(params);
         }
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         if(params.Bdry->Top.hs.Opt[5] == 'B') {
             UnSubTab(

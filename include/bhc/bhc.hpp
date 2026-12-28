@@ -423,7 +423,8 @@ extern template BHC_API bool writeenv<true>(
 
 /**
  * Frees memory. You may call run() many times (with changed parameters), you do
- * not have to call setup - run - finalize every time.
+ * not have to call setup - run - finalize every time. Also call this if setup()
+ * failed.
  */
 template<bool O3D, bool R3D> void finalize(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs);

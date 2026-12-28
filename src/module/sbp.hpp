@@ -69,7 +69,8 @@ public:
 
         LIST(SBPFile);
         SBPFile.Read(sbp->NSBPPts);
-        trackallocate(params, Description, sbp->SrcBmPat, sbp->NSBPPts * 2);
+        CheckCount(params, s_points, sbp->NSBPPts, 2);
+        trackallocate(params, Description, sbp->SrcBmPat, (size_t)sbp->NSBPPts * 2);
 
         for(int32_t i = 0; i < sbp->NSBPPts; ++i) {
             LIST(SBPFile);
@@ -77,20 +78,14 @@ public:
         }
     }
 
-    virtual void Write(bhcParams<O3D> &params, LDOFile &) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &) const override
     {
-        PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
-        SBPInfo *sbp          = params.sbp;
+        SBPInfo *sbp = params.sbp;
         if(sbp->SBPFlag != '*') return;
 
-        LDOFile SBPFile;
+        LDOFile SBPFile(GetInternal(params));
         SBPFile.setStyle(LDOFile::Style::WRITTEN_BY_HAND);
         SBPFile.open(GetInternal(params)->FileRoot + ".sbp");
-        if(!SBPFile.good()) {
-            PRTFile << "SBPFile = " << GetInternal(params)->FileRoot << ".sbp\n";
-            EXTERR(BHC_PROGRAMNAME
-                   "-WritePat: Unable to open new source beampattern file");
-        }
 
         SBPFile << sbp->NSBPPts;
         SBPFile.write("! " BHC_PROGRAMNAME "- Source Beam Pattern file for ");
@@ -106,18 +101,21 @@ public:
             real dB = level > RL(0.0) ? FL(20.0) * STD::log10(level) : RL(-1000.0);
             SBPFile << sbp->SrcBmPat[2 * i] << dB << '\n';
         }
+        SBPFile.close();
     }
 
     void ExtSetup(bhcParams<O3D> &params, int32_t NSBPPts) const
     {
         params.sbp->SBPFlag = '*';
         params.sbp->NSBPPts = NSBPPts;
-        trackallocate(params, Description, params.sbp->SrcBmPat, params.sbp->NSBPPts * 2);
+        trackallocate(
+            params, Description, params.sbp->SrcBmPat, (size_t)params.sbp->NSBPPts * 2);
     }
 
     virtual void Validate(bhcParams<O3D> &params) const override
     {
         SBPInfo *sbp = params.sbp;
+        CheckCount(params, s_points, sbp->NSBPPts, 2);
         if(!monotonic(sbp->SrcBmPat, sbp->NSBPPts, 2, 0)) {
             EXTERR(BHC_PROGRAMNAME
                    "-ReadPat: Source beam pattern angles are not monotonic");
@@ -166,6 +164,7 @@ public:
 
 private:
     constexpr static const char *Description = "source beam pattern";
+    constexpr static const char *s_points    = "source beam pattern points";
 };
 
 }} // namespace bhc::module

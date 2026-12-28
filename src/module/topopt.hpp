@@ -70,7 +70,7 @@ public:
             }
         }
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         ENVFile << std::string(params.Bdry->Top.hs.Opt, 6);
         ENVFile.write("! SSP (");

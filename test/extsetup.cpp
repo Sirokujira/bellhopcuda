@@ -27,6 +27,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <cstring>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -262,6 +263,28 @@ static void TestRepeatedRuns(const std::string &runTypes)
     bhc::finalize(params, outputs);
 }
 
+/// It must be possible to call finalize() if setup() failed, however early
+template<bool O3D, bool R3D> void TestSetupError()
+{
+    for(size_t maxMemory : {(size_t)1000, (size_t)8000001}) {
+        bhc::bhcInit init;
+        init.prtCallback    = [](const char *) {};
+        init.outputCallback = [](const char *) {};
+        init.maxMemory      = maxMemory;
+        bhc::bhcParams<O3D> params;
+        bhc::bhcOutputs<O3D, R3D> outputs;
+        // Not initialized by the caller
+        std::memset(static_cast<void *>(&params), 0xAA, sizeof(params));
+        std::memset(static_cast<void *>(&outputs), 0xAA, sizeof(outputs));
+        bool ok = bhc::setup(init, params, outputs);
+        if(maxMemory < 8000000 && ok) {
+            std::cout << "FAIL setup_error: setup succeeded\n";
+            ++failed;
+        }
+        bhc::finalize(params, outputs);
+    }
+}
+
 int main()
 {
     std::cout << std::unitbuf;
@@ -361,6 +384,10 @@ int main()
     TestRepeatedRuns("EECAER");
     TestRunError(true);
     TestRunError(false);
+
+    TestSetupError<false, false>();
+    TestSetupError<true, true>();
+    TestSetupError<true, false>();
 
     if(failed > 0) {
         std::cout << failed << " failed\n";

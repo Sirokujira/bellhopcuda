@@ -38,7 +38,7 @@ public:
         ENVFile.Read(TempTitle);
         SetTitle(params, TempTitle);
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         ENVFile << std::string(params.Title);
         ENVFile.write("! TITLE\n");

@@ -414,7 +414,10 @@ class LDOFile {
 public:
     enum class Style : uint8_t { FORTRAN_OUTPUT, WRITTEN_BY_HAND, MATLAB_OUTPUT };
 
-    LDOFile() : iwidth(12), fwidth(15), dwidth(24), envStyle(Style::FORTRAN_OUTPUT) {}
+    LDOFile(bhcInternal *internal)
+        : _internal(internal), iwidth(12), fwidth(15), dwidth(24),
+          envStyle(Style::FORTRAN_OUTPUT)
+    {}
     ~LDOFile()
     {
         if(ostr.is_open()) ostr.close();
@@ -422,8 +425,24 @@ public:
 
     void open(const std::string &path)
     {
+        _path = path;
         ostr.open(path);
+        if(!good()) {
+            ExternalError(_internal, "Unable to open %s for writing", path.c_str());
+        }
         ostr << std::setfill(' ');
+    }
+
+    /**
+     * Must be called when done writing, to report errors such as a full disk. The
+     * destructor only closes the file if this was not reached due to another error.
+     */
+    void close()
+    {
+        ostr.close();
+        if(!ostr.good()) {
+            ExternalError(_internal, "Failed to write to %s", _path.c_str());
+        }
     }
     bool good() { return ostr.good() && ostr.is_open(); }
 
@@ -511,6 +530,8 @@ public:
     void write(const char *s) { ostr << s; }
 
 private:
+    bhcInternal *_internal;
+    std::string _path;
     std::ofstream ostr;
     int32_t iwidth, fwidth, dwidth;
     Style envStyle;

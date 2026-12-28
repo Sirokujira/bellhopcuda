@@ -93,7 +93,7 @@ template<bool O3D> void WriteOutArrivals(
 
     // LP: originally most of OpenOutputFiles
     bool isAscii;
-    LDOFile AARRFile;
+    LDOFile AARRFile(GetInternal(params));
     UnformattedOFile BARRFile(GetInternal(params));
     switch(params.Beam->RunType[0]) {
     case 'V': // ascii arrivals and eigenrays
@@ -174,7 +174,7 @@ template<bool O3D> void WriteOutArrivals(
             for(int32_t isy = 0; isy < Pos->NSy; ++isy) {
                 // LP: Maximum number of arrivals for this source
                 int32_t maxn = arrinfo->MaxNPerSource
-                    [((size_t)isz * Pos->NSx + isx) * Pos->NSy + isy];
+                                   [((size_t)isz * Pos->NSx + isx) * Pos->NSy + isy];
                 if(isAscii) {
                     AARRFile << maxn << '\n';
                 } else {
@@ -236,6 +236,12 @@ template<bool O3D> void WriteOutArrivals(
             }
         }
     }
+
+    if(isAscii) {
+        AARRFile.close();
+    } else {
+        BARRFile.close();
+    }
 }
 
 #if BHC_ENABLE_2D
@@ -265,6 +271,7 @@ template<bool O3D, class T> inline void ReadArrivalsArray(
     T *&v, int32_t &nv, const char *description)
 {
     ReadArrivalsValue(AARRFile, BARRFile, isAscii, nv, true);
+    CheckCount(params, description, nv, 1);
     trackallocate(params, description, v, nv);
     if(isAscii) {
         AARRFile.Read(v, nv);
@@ -358,6 +365,7 @@ template<bool O3D, bool R3D> void ReadOutArrivals(
                 // LP: Maximum number of arrivals for this source
                 int32_t maxn;
                 ReadArrivalsValue(AARRFile, BARRFile, isAscii, maxn, true);
+                CheckCount(params, "arrivals", maxn, 0);
                 arrinfo->MaxNPerSource[((size_t)isz * Pos->NSx + isx) * Pos->NSy + isy]
                     = maxn;
 
@@ -368,6 +376,7 @@ template<bool O3D, bool R3D> void ReadOutArrivals(
                                 = GetFieldAddr(isx, isy, isz, itheta, iz, ir, Pos);
                             int32_t narr;
                             ReadArrivalsValue(AARRFile, BARRFile, isAscii, narr, true);
+                            CheckCount(params, "arrivals", narr, 0);
                             int32_t keep_narr = narr;
                             if(narr > arrinfo->MaxNArr) {
                                 keep_narr = arrinfo->MaxNArr;

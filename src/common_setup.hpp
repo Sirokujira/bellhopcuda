@@ -181,6 +181,10 @@ template<bool O3D, typename T> inline void trackallocate(
     const bhcParams<O3D> &params, const char *description, T *&ptr, size_t n = 1)
 {
     if(ptr != nullptr) trackdeallocate(params, ptr);
+    if(n > GetInternal(params)->maxMemory / sizeof(T)) {
+        // Avoid overflow below. n may also have been converted from a negative number.
+        EXTERR("Insufficient memory to allocate %s, or invalid size", description);
+    }
     uint64_t *ptr2;
     uint64_t s  = ((n * sizeof(T)) + 15ull) & ~15ull; // Round up to 16 byte aligned
     uint64_t s2 = s + 16ull; // Total size to allocate, including size info
@@ -204,6 +208,48 @@ template<bool O3D, typename T> inline void trackallocate(
     // Debugging: Fill memory with garbage data to help detect uninitialized vars
     memset(ptr, 0xFE, s);
 #endif
+}
+
+/**
+ * Temporary array which is also deallocated if there is an exception.
+ */
+template<bool O3D, typename T> class TrackedTempArray {
+public:
+    TrackedTempArray(const bhcParams<O3D> &params_, const char *description, size_t n)
+        : params(params_), ptr(nullptr)
+    {
+        trackallocate(params, description, ptr, n);
+    }
+    ~TrackedTempArray() { trackdeallocate(params, ptr); }
+    TrackedTempArray(const TrackedTempArray &)            = delete;
+    TrackedTempArray &operator=(const TrackedTempArray &) = delete;
+
+    T *get() { return ptr; }
+    T &operator[](size_t i) { return ptr[i]; }
+
+private:
+    const bhcParams<O3D> &params;
+    T *ptr;
+};
+
+/**
+ * Check a number of points, etc., before it is used to allocate or read an array.
+ */
+template<bool O3D> inline void CheckCount(
+    const bhcParams<O3D> &params, const char *description, int32_t n, int32_t minimum)
+{
+    if(n < minimum) {
+        EXTERR("Number of %s = %d, must be at least %d", description, n, minimum);
+    }
+}
+/// For two or more dimensions, also make sure all indices fit in 32 bits.
+template<bool O3D> inline void CheckTotalCount(
+    const bhcParams<O3D> &params, const char *description, int64_t n1, int64_t n2,
+    int64_t n3 = 1)
+{
+    if(n1 > INT32_MAX / n2 || n1 * n2 > INT32_MAX / n3) {
+        EXTERR("Total number of %s exceeds limit", description);
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -232,7 +278,7 @@ template<typename REAL> HOST_DEVICE inline bool monotonic(
     for(size_t i = 0; i < n - 1; ++i) {
         REAL next = arr[i + 1];
         REAL cur  = arr[i];
-        if(next < cur || (next == cur && !repeatOK)) return false;
+        if(!(next > cur || (next == cur && repeatOK))) return false; // Also if NaN
     }
     return true;
 }
@@ -241,7 +287,7 @@ template<typename VEC2> HOST_DEVICE inline bool monotonic(
 {
     if(n < 2) return true;
     for(size_t i = 0; i < n - 1; ++i) {
-        if(arr[i + 1][dim] <= arr[i][dim]) return false;
+        if(!(arr[i + 1][dim] > arr[i][dim])) return false;
     }
     return true;
 }
@@ -251,7 +297,7 @@ template<typename REAL> HOST_DEVICE inline bool monotonic(
     CHECK_REAL_T();
     if(n < 2) return true;
     for(size_t i = 0; i < n - 1; ++i) {
-        if(arr[(i + 1) * stridereals + offset] <= arr[i * stridereals + offset])
+        if(!(arr[(i + 1) * stridereals + offset] > arr[i * stridereals + offset]))
             return false;
     }
     return true;
@@ -386,6 +432,7 @@ template<bool O3D, typename REAL> inline void ReadVector(
 {
     LIST(ENVFile);
     ENVFile.Read(Nx);
+    CheckCount(params, Description, Nx, 1);
     trackallocate(params, Description, x, bhc::max(3, Nx));
     x[1] = FL(-999.9);
     x[2] = FL(-999.9);

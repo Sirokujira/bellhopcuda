@@ -38,7 +38,7 @@ public:
         ENVFile.Read(params.Bdry->Bot.hs.Opt, 6); // LP: LDIFile fills rest with ' '
         ENVFile.Read(params.Bdry->Bot.hsx.Sigma);
     }
-    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const
+    virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
         ENVFile << std::string(params.Bdry->Bot.hs.Opt, 6) << params.Bdry->Bot.hsx.Sigma;
         ENVFile.write("! bot bc (");

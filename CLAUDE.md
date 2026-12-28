@@ -33,7 +33,7 @@ Key CMake options:
 | `BHC_DEBUG` | OFF | Enable debug features (uses RelWithDebInfo) |
 | `BHC_DIM_ENABLE_2D/3D/NX2D` | ON | Enable dimensionalities |
 | `BHC_RUN_ENABLE_TL/EIGENRAYS/ARRIVALS` | ON | Enable run types |
-| `CUDA_ALL_ARCHES` | OFF | Build for all GPUs, not just newest detected |
+| `BHC_CUDA_ARCHITECTURES` | `native` | GPU architectures to build for, e.g. `70` or `75;86` (needed if this machine has no GPU) |
 
 ## Running Tests
 
