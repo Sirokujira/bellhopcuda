@@ -153,6 +153,34 @@ template<bool R3D> HOST_DEVICE inline void ReceiverAngles(
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// Size of 3D geometric beams
+////////////////////////////////////////////////////////////////////////////////
+
+#ifndef BHC_MATCH_FORTRAN
+/**
+ * The cross section of a hat beam is the parallelogram a * v1 + b * v2 with a, b from -1
+ * to 1, where v1 and v2 are the rows of q, scaled to the distances to the next beams.
+ * This is half of its size along the ray normal e1 (dim = 0) or e2 (dim = 1).
+ */
+HOST_DEVICE inline real BeamExtent(
+    const mat2x2 &q, int32_t dim, const InfluenceRayInfo<true> &inflray)
+{
+    return STD::abs(q[dim][0] * inflray.rcp_q0) + STD::abs(q[dim][1] * inflray.rcp_qhat0);
+}
+
+/**
+ * Half of the longest diagonal of this parallelogram
+ */
+HOST_DEVICE inline real BeamDiagonal(
+    const mat2x2 &q, const InfluenceRayInfo<true> &inflray)
+{
+    vec2 v1 = glm::row(q, 0) * inflray.rcp_q0;
+    vec2 v2 = glm::row(q, 1) * inflray.rcp_qhat0;
+    return bhc::max(glm::length(v1 + v2), glm::length(v1 - v2));
+}
+#endif
+
+////////////////////////////////////////////////////////////////////////////////
 // Geom ray-centered helper functions
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -973,6 +1001,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
             return;
         }
 
+#ifdef BHC_MATCH_FORTRAN
+        // Without the signs, these are wrong if the beam is not aligned with e1 and e2
+        n1 = STD::abs(n1);
+        n2 = STD::abs(n2);
+#endif
         n1prime = STD::abs((-qInterp[0][1] * n2 + qInterp[1][1] * n1) / qFinal);
         n2prime = STD::abs((qInterp[0][0] * n2 - qInterp[1][0] * n1) / qFinal);
 #ifdef INFL_DEBUGGING_IR
@@ -996,7 +1029,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
         sigma = sigma_orig = STD::abs(qFinal * inflray.rcp_q0);
         AdjustSigma<CFG, O3D, R3D>(sigma, point0, point1, inflray, Beam);
 
-        beamCoordDist = n1prime = n1;
+        beamCoordDist = n1prime = STD::abs(n1);
     }
 #ifdef INFL_DEBUGGING_IR
     if(itheta == INFL_DEBUGGING_ITHETA && ir == INFL_DEBUGGING_IR
@@ -1152,12 +1185,22 @@ Step_InfluenceGeoRayCen(
                 if(IsGaussianGeomInfl(Beam)) {
                     // Possible contribution if max possible beamwidth > min possible
                     // distance to receiver
+#ifdef BHC_MATCH_FORTRAN
                     real MaxRadius_m = inflray.BeamWindow
                         * bhc::max(STD::abs(point0.q[1][1] * inflray.rcp_qhat0),
                                    STD::abs(point1.q[1][1] * inflray.rcp_qhat0));
                     real MaxRadius_n = inflray.BeamWindow
                         * bhc::max(STD::abs(point0.q[0][0] * inflray.rcp_q0),
                                    STD::abs(point1.q[0][0] * inflray.rcp_q0));
+#else
+                    // The beam may not be aligned with the ray normals
+                    real MaxRadius_m = inflray.BeamWindow
+                        * bhc::max(BeamExtent(point0.q, 1, inflray),
+                                   BeamExtent(point1.q, 1, inflray));
+                    real MaxRadius_n = inflray.BeamWindow
+                        * bhc::max(BeamExtent(point0.q, 0, inflray),
+                                   BeamExtent(point1.q, 0, inflray));
+#endif
                     if(MaxRadius_m <= bhc::min(STD::abs(mA), STD::abs(mB))
                        && mA * mB >= RL(0.0)) {
 #ifdef INFL_DEBUGGING_IR
@@ -1209,10 +1252,10 @@ Step_InfluenceGeoRayCen(
             int32_t notii = (irB <= irA) ? 0 : 1; // LP: not a typo
             for(int32_t ir = irA + notii; ir != irB + notii; ir += (notii << 1) - 1) {
                 real s  = (Pos->Rr[ir] - rA) / (rB - rA); // LP: called w in 2D
-                real n1 = STD::abs(nA + s * (nB - nA));   // normal distance to ray
-                real n2 = NAN; // LP: n1, n2 were called n, m in 3D
+                real n1 = nA + s * (nB - nA); // normal distance to ray, with sign
+                real n2 = NAN;                // LP: n1, n2 were called n, m in 3D
                 if constexpr(R3D) {
-                    n2 = STD::abs(mA + s * (mB - mA)); // normal distance to ray
+                    n2 = mA + s * (mB - mA); // normal distance to ray, with sign
                 }
                 InfluenceGeoCore<CFG, O3D, R3D>(
                     s, n1, n2, dq, dtau, itheta, ir, iz, is, point0, point1,
@@ -1328,6 +1371,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
     if constexpr(R3D) {
         // beamwidths / LP: Variable values don't carry over to per-receiver beamwidth
         // below
+#ifdef BHC_MATCH_FORTRAN
         real l1 = bhc::max(
             glm::length(glm::row(point0.q, 0) * inflray.rcp_q0),
             glm::length(glm::row(point1.q, 0) * inflray.rcp_q0));
@@ -1336,6 +1380,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
             glm::length(glm::row(point1.q, 1) * inflray.rcp_qhat0));
         // worst case is when rectangle is rotated to catch the hypotenuse
         L_diag = STD::sqrt(SQ(l1) + SQ(l2));
+#else
+        // worst case is when parallelogram is rotated to catch the longest diagonal
+        L_diag
+            = bhc::max(BeamDiagonal(point0.q, inflray), BeamDiagonal(point1.q, inflray));
+#endif
     } else {
         real sigma, RadiusMax;
         sigma = bhc::max(STD::abs(point0.q.x), STD::abs(point1.q.x)) * inflray.rcp_q0
@@ -1468,12 +1517,12 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
                     // linear interpolation of q's.
                     // proportional distance along ray
                     real s = glm::dot(x_rcvr_ray, rayt) / rlen;
-                    // normal distance to ray
-                    real n1 = STD::abs(glm::dot(x_rcvr_ray, rayn1));
+                    // normal distance to ray, with sign
+                    real n1 = glm::dot(x_rcvr_ray, rayn1);
                     real n2 = NAN;
                     if constexpr(R3D) {
-                        // normal distance to ray
-                        n2 = STD::abs(glm::dot(x_rcvr_ray, rayn2));
+                        // normal distance to ray, with sign
+                        n2 = glm::dot(x_rcvr_ray, rayn2);
                     }
                     InfluenceGeoCore<CFG, O3D, R3D>(
                         s, n1, n2, dq, dtau, itheta, inflray.ir, iz, is, point0, point1,
