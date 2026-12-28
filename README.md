@@ -68,11 +68,9 @@ CMake 3.15 or newer. You may need to update your CMake installation.
 
 3D runs with Cartesian beams (types `G` and `B`) used to falsely identify rays as
 interacting with receivers, even at very large distances. This led to errors in all
-run types except ray runs. The main cause of this issue is fixed. Rays which travel
-sideways, relative to the direction from the source, can still contribute to
-receivers which are too far ahead or behind. Ray-centered beams (types `g` and `b`)
-are not affected, see [doc/accuracy.md](doc/accuracy.md). Both issues are also
-present in the original `BELLHOP3D` code.
+run types except ray runs. This issue is fixed, see
+[doc/accuracy.md](doc/accuracy.md). It is still present in the original `BELLHOP3D`
+code, and in builds with `BHC_MATCH_FORTRAN`.
 
 ## Compilation
 

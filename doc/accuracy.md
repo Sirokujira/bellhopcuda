@@ -138,12 +138,14 @@ differ from our Fortran version:
 - Eigenrays and arrivals which are too far away from the receiver to matter are left out.
   (In our Fortran version, all rays are eigenrays in 3D with beams `b`.) The amplitudes of
   arrivals at negative receiver ranges are no longer NaN.
-- In 3D, beams `G` and `B` contribute to the receivers on a circle around the source,
-  where the ray crosses this circle. The straight line through the ray crosses it at
-  two points. In our Fortran version, receivers at the wrong one of these also got
-  contributions, if the ray was still in its first step, or if its direction was more
-  than 45 degrees away from the direction from the source. Also, rays passing close to
-  the source contributed twice or not at all to the receivers there.
+- In 3D, each step of a ray with beams `G` and `B` contributes to the receivers between
+  the vertical planes through its start and end which are perpendicular to the ray. In our
+  Fortran version, it contributes to the receivers which are at the same range from the
+  source as the step. If the ray travels sideways relative to the direction from the
+  source, these receivers may be far ahead of or behind the ray. For example, with the
+  bathymetry of `test/in/Weymouth3D`, some eigenrays end up to 345 m away from a receiver
+  at a range of 300 m. Also, rays passing close to the source contribute twice or not at
+  all to the receivers there.
 - If a boundary is curvilinear, the directions of its normals are more accurate if the
   nodes are not equally spaced. Also, a 2D boundary from a file continues horizontally
   beyond its ends. In our Fortran version, rays are reflected there as if the boundary had
@@ -182,8 +184,8 @@ compare:
 
 | Beams                        | Flat 2D, Nx2D | Flat 3D | Wedge 2D | Wedge 3D |
 |------------------------------|--------------:|--------:|---------:|---------:|
-| `G` hat, Cartesian           |          11 % |    11 % |      7 % |      5 % |
-| `B` Gaussian, Cartesian      |          12 % |    13 % |     12 % |      6 % |
+| `G` hat, Cartesian           |          11 % |    11 % |      7 % |      4 % |
+| `B` Gaussian, Cartesian      |          12 % |    13 % |     12 % |      5 % |
 | `g` hat, ray-centered        |         0.6 % |     1 % |    0.1 % |      4 % |
 | `b` Gaussian, ray-centered   |           3 % |     6 % |      3 % |      4 % |
 | `R` Cerveny, ray-centered    |           3 % |         |          |          |
@@ -197,12 +199,6 @@ bathymetry) and 13 % for `g` and `b`, and in the 3D wedge, they are 16 % to 59 %
 
 There are some known weaknesses, which are the same in the Fortran version:
 
-- In 3D, beams `G` and `B` contribute to receivers which are at the same range from the
-  source as the ray. If the ray travels sideways relative to the direction from the
-  source, these receivers may be far ahead of or behind the ray. For example, with the
-  bathymetry of `test/in/Weymouth3D`, some eigenrays end 50 m away from a receiver at a
-  range of 300 m. (In our Fortran version, it is up to 345 m, due to the difference
-  explained above.) Beams `g` and `b` don't have this problem.
 - Simple Gaussian beams (`S`) spread as if the sound speed was constant, and their wave
   fronts are plane. So they need more beams than the other types. In the test above, the
   error is 8 % with 1600 beams instead of 400.

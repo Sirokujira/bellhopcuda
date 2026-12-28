@@ -1104,8 +1104,8 @@ int main()
     TestNearSource3D('B', 0.03);
     TestNearSource3D('g', 0.01);
     TestNearSource3D('b', 0.025);
-    TestWedge3D('G', 0.055);
-    TestWedge3D('B', 0.07);
+    TestWedge3D('G', 0.044);
+    TestWedge3D('B', 0.05);
     TestWedge3D('g', 0.045);
     TestWedge3D('b', 0.05);
 
