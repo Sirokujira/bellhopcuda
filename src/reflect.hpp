@@ -351,9 +351,15 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
         real rn      = RL(2.0) * (cn * SQ(c * Tg) + c * kappa) / (CUBE(c) * Th);
 #endif
 
-        if(Beam->Type[2] == 'D') {
+#ifdef BHC_MATCH_FORTRAN
+        // In Nx2D, the Fortran version checks the letter for the beam width instead.
+        const char curvature = Beam->Type[O3D ? 1 : 2];
+#else
+        const char curvature = Beam->Type[2];
+#endif
+        if(curvature == 'D') {
             rn *= FL(2.0);
-        } else if(Beam->Type[2] == 'Z') {
+        } else if(curvature == 'Z') {
             rn = FL(0.0);
         }
 
@@ -383,18 +389,21 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
     } else if(hs.bc == 'A' || hs.bc == 'G') { // half-space
         real omega = FL(2.0) * REAL_PI * freq;
         cpx Refl;
+#ifdef BHC_MATCH_FORTRAN
+        // The Fortran version ignores the shear waves in the halfspace in 3D and Nx2D,
+        // and also the density of the water in 3D.
         if constexpr(O3D) {
-            cpx gk = omega * Tg; // wavenumber in direction parallel to bathymetry
+            const real rho = R3D ? RL(1.0) : o.rho;
+            cpx gk         = omega * Tg; // wavenumber in direction parallel to bathymetry
             // MINPOS prevents g95 [LP: gfortran] giving -zero, and wrong branch cut
             cpx gamma1Sq = SQ(omega / o.ccpx.real()) - SQ(gk) - J * REAL_MINPOS;
             cpx gamma2Sq = SQ(omega / hs.cP) - SQ(gk) - J * REAL_MINPOS;
             cpx gamma1   = STD::sqrt(-gamma1Sq);
             cpx gamma2   = STD::sqrt(-gamma2Sq);
 
-            Refl = (hs.rho * gamma1 - o.rho * gamma2)
-                / (hs.rho * gamma1 + o.rho * gamma2);
+            Refl = (hs.rho * gamma1 - rho * gamma2) / (hs.rho * gamma1 + rho * gamma2);
 
-            // printf("%f %f %f %f %f\n", STD::abs(Refl), o.ccpx.real(), hs.cP, o.rho,
+            // printf("%f %f %f %f %f\n", STD::abs(Refl), o.ccpx.real(), hs.cP, rho,
             // hs.rho);
             // LP: Removed this code as it was obviously modified to do nothing
             // (abs(anything) < 0 is always false), and users would likely be
@@ -411,10 +420,14 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
                 }
             }
             */
-        } else {
+        } else
+#endif
+        {
             cpx kx = omega * Tg; // wavenumber in direction parallel      to bathymetry
             cpx kz = omega * Th; // wavenumber in direction perpendicular to bathymetry
                                  // (in ocean)
+            // In 3D, the normal may point inward
+            if constexpr(O3D) kz = omega * STD::abs(Th);
             cpx kx2 = SQ(kx);
 
             // notation below is a bit misleading
