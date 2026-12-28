@@ -34,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++
+          sudo apt-get install -y cmake g++ valgrind
 
       - name: Configure (CPU only)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DBHC_ENABLE_CUDA=OFF
@@ -61,6 +61,15 @@ jobs:
           g++ -std=c++17 -Iinclude -Iglm test/extsetup.cpp bin/libbellhopcxxlib.so \
             -Wl,-rpath,"$PWD/bin" -pthread -o /tmp/smoke/extsetup
           cd /tmp/smoke && ./extsetup
+
+      - name: Test — uninitialized memory (valgrind)
+        run: cd /tmp/smoke && valgrind -q --error-exitcode=1 ./extsetup
+
+      - name: Test — accuracy (exact solutions)
+        run: |
+          g++ -std=c++17 -Iinclude -Iglm test/accuracy.cpp bin/libbellhopcxxlib.so \
+            -Wl,-rpath,"$PWD/bin" -pthread -o /tmp/smoke/accuracy
+          cd /tmp/smoke && ./accuracy
 
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4
@@ -91,8 +100,53 @@ jobs:
           path: /tmp/smoke/*.prt
           if-no-files-found: ignore
 
+  # Fortran 版 (BELLHOP / BELLHOP3D) との比較。意図的に変えた計算結果を元に戻す
+  # BHC_MATCH_FORTRAN でビルドし、gen_tests.py が生成する全テストの結果を比べる。
+  compare-fortran:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Fortran compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran
+
+      # run_tests.sh は ../bellhop を使う。結果がランナーの CPU に左右されないよう
+      # 命令セットを固定し、3D の到来波用メモリは並列に実行できる量に減らす。
+      - name: Build BELLHOP / BELLHOP3D
+        run: |
+          git init -q ../bellhop && cd ../bellhop
+          git fetch -q --depth 1 https://github.com/A-New-BellHope/bellhop.git \
+            ae1a477287ec0200deab447a3c52c8a8ad511a65
+          git checkout -q FETCH_HEAD
+          sed -i 's/-march=native/-march=x86-64-v3/; s/-mtune=native/-mtune=generic/' Makefile
+          sed -i 's/ArrivalsStorage = 200000000/ArrivalsStorage = 5000000/' Bellhop/bellhop3D.f90
+          make > make.log 2>&1 || { tail -n 50 make.log; exit 1; }
+          ls -l Bellhop/bellhop.exe Bellhop/bellhop3d.exe
+
+      - name: Configure
+        run: >
+          cmake -B build -DBHC_ENABLE_CUDA=OFF -DBHC_BUILD_EXAMPLES=OFF
+          -DBHC_MATCH_FORTRAN=ON -DBHC_LIMIT_FEATURES=ON
+
+      - name: Build bellhopcxx
+        run: cmake --build build -j"$(nproc)" --target bellhopcxx
+
+      - name: Compare the results of all generated tests
+        env:
+          BHC_TEST_MEM: 1G
+        run: |
+          python3 gen_tests.py > /dev/null
+          ./run_all_gen.sh "$(nproc)"
+
   # 既定以外の使い方のビルド確認: 単精度 (BHC_USE_FLOATS) と、別の CMake
-  # プロジェクトからの add_subdirectory。時間短縮のため SSP / ビーム種別は絞る。
+  # プロジェクトからの add_subdirectory (時間短縮のため SSP / ビーム種別は絞る)。
   build-options:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -107,7 +161,12 @@ jobs:
             flags: -DBHC_USE_FLOATS=ON
           - name: subproject
             source: test/subproject
-            flags: ""
+            flags: >-
+              -DBHC_INFL_ENABLE_CERVENY_RAYCEN=OFF -DBHC_INFL_ENABLE_CERVENY_CART=OFF
+              -DBHC_INFL_ENABLE_GEOM_RAYCEN=OFF -DBHC_INFL_ENABLE_SGB=OFF
+              -DBHC_SSP_ENABLE_N2LINEAR=OFF -DBHC_SSP_ENABLE_CUBIC=OFF
+              -DBHC_SSP_ENABLE_PCHIP=OFF -DBHC_SSP_ENABLE_QUAD=OFF
+              -DBHC_SSP_ENABLE_HEXAHEDRAL=OFF -DBHC_SSP_ENABLE_ANALYTIC=OFF
     name: build-options (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
@@ -117,11 +176,6 @@ jobs:
       - name: Configure
         run: >
           cmake -S ${{ matrix.source }} -B build -DBHC_ENABLE_CUDA=OFF ${{ matrix.flags }}
-          -DBHC_INFL_ENABLE_CERVENY_RAYCEN=OFF -DBHC_INFL_ENABLE_CERVENY_CART=OFF
-          -DBHC_INFL_ENABLE_GEOM_RAYCEN=OFF -DBHC_INFL_ENABLE_SGB=OFF
-          -DBHC_SSP_ENABLE_N2LINEAR=OFF -DBHC_SSP_ENABLE_CUBIC=OFF
-          -DBHC_SSP_ENABLE_PCHIP=OFF -DBHC_SSP_ENABLE_QUAD=OFF
-          -DBHC_SSP_ENABLE_HEXAHEDRAL=OFF -DBHC_SSP_ENABLE_ANALYTIC=OFF
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
@@ -132,6 +186,15 @@ jobs:
           cd /tmp/smoke
           "$GITHUB_WORKSPACE/bin/bellhopcxx" DickinsB
           test -s DickinsB.shd
+
+      - name: Test — library functions and accuracy
+        if: matrix.name == 'floats'
+        run: |
+          for test in extsetup accuracy; do
+            g++ -std=c++17 -DBHC_USE_FLOATS=1 -Iinclude -Iglm test/$test.cpp \
+              bin/libbellhopcxxlib.so -Wl,-rpath,"$PWD/bin" -pthread -o /tmp/smoke/$test
+            (cd /tmp/smoke && ./$test)
+          done
 
   # CUDA 版。ランナーに GPU がないため、コンパイルと「GPU なし」エラーの確認のみ。
   # ビルド時間を抑えるため、影響関数と SSP は 1 種類ずつに絞る。
@@ -214,6 +277,12 @@ jobs:
           c++ -std=c++17 -Iinclude -Iglm test/extsetup.cpp bin/libbellhopcxxlib.dylib \
             -Wl,-rpath,"$PWD/bin" -o /tmp/smoke/extsetup
           cd /tmp/smoke && ./extsetup
+
+      - name: Test — accuracy (exact solutions)
+        run: |
+          c++ -std=c++17 -Iinclude -Iglm test/accuracy.cpp bin/libbellhopcxxlib.dylib \
+            -Wl,-rpath,"$PWD/bin" -o /tmp/smoke/accuracy
+          cd /tmp/smoke && ./accuracy
 
       - name: Upload binaries (artifact)
         uses: actions/upload-artifact@v4

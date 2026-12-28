@@ -88,9 +88,10 @@ that any combinations of these settings which are not supported by `BELLHOP` /
 `BELLHOP3D` are rejected by our version, assuming the `BHC_LIMIT_FEATURES` build
 option was enabled.
 
-`python3 gen_tests.py` generates the tests, and `run_all_gen.sh` runs them. They
-matched on all the coverage tests before version 1.5.0. Since then, two
-intentional changes make most results differ slightly from our Fortran version:
+`python3 gen_tests.py` generates the tests, and `run_all_gen.sh` runs them (e.g.
+`./run_all_gen.sh 4` to run 4 at the same time). They matched on all the coverage
+tests before version 1.5.0. Since then, some intentional changes make most results
+differ from our Fortran version:
 
 - When a step has to be shortened, the second phase of the step starts from the
   step size of the first phase instead of from the full step size. This changes
@@ -101,11 +102,65 @@ intentional changes make most results differ slightly from our Fortran version:
   whereas they are single precision in the Fortran version. The positions which
   can't be represented exactly in single precision (e.g. 3.1 km) differ by
   rounding, which is visible where the contributions to the field nearly cancel.
+- Some contributions to the field, eigenrays and arrivals are no longer lost:
+  - For beams `G` and `B`: those of rays which travel back toward the source, at
+    receiver ranges where a step of the ray ends, e.g. at a node of the
+    bathymetry.
+  - For beams `g`, `b`, `R` and `C`: everything at the first receiver range. (So if
+    there was only one receiver range, the field was zero.) Also, these beams
+    assumed that the receiver ranges are equally spaced.
+  - For beams `R` and `C`: the first step of each ray, and for `C` also the step
+    which goes past the last receiver range.
+- In 3D, beams `G` and `B` contribute to the receivers on a circle around the source,
+  where the ray crosses this circle. The straight line through the ray crosses it at
+  two points. In our Fortran version, receivers at the wrong one of these also got
+  contributions, if the ray was still in its first step, or if its direction was more
+  than 45 degrees away from the direction from the source. Also, rays passing close to
+  the source contributed twice or not at all to the receivers there.
 
-With these two changes undone, all the coverage tests match (within 1 mm for
-eigenrays with a hexahedral SSP in Nx2D). So to look for bugs by comparing to the
-Fortran version, undo them temporarily: set `h = Beam->deltas;` at the start of
-`StepToBdry` in `src/step.hpp`, and use `float` for these positions.
+Build with `-DBHC_MATCH_FORTRAN=ON` to undo these changes, then all the coverage
+tests match. This is only meant for finding bugs by comparing to the Fortran
+version, as its results are less accurate (see below).
+
+### Exact Solutions
+
+If the sound speed is constant, and the ocean has a flat bottom or is a wedge with
+certain angles, the exact field is a sum over image sources. `test/accuracy.cpp`
+compares our results to it. These are the rms errors of the complex field (relative
+to its rms value) for 5000 m deep water at 10 Hz with a rigid bottom and receivers up
+to 25 km, and for a 30 degree wedge at 50 Hz with receivers up to 3 km. They depend
+on the number of beams, frequency etc., so this mostly shows how the types of beams
+compare:
+
+| Beams                        | Flat 2D, Nx2D | Flat 3D | Wedge 2D | Wedge 3D |
+|------------------------------|--------------:|--------:|---------:|---------:|
+| `G` hat, Cartesian           |          11 % |    11 % |      7 % |      7 % |
+| `B` Gaussian, Cartesian      |          12 % |    13 % |     12 % |      6 % |
+| `g` hat, ray-centered        |         0.6 % |     1 % |    0.1 % |      7 % |
+| `b` Gaussian, ray-centered   |           3 % |     6 % |      3 % |      5 % |
+| `R` Cerveny, ray-centered    |          10 % |         |          |          |
+| `C` Cerveny, Cartesian       |          29 % |         |          |          |
+
+With `BHC_MATCH_FORTRAN`, the errors over the flat bottom are 44 % or more for `g`, `b`,
+`R` and `C`, because the field at the first receiver range is missing. In the 2D wedge,
+they are 80 % for `G` and `B` (all the receivers in this test are at nodes of the
+bathymetry) and 13 % for `g` and `b`, and in the 3D wedge, they are 16 % to 59 %.
+
+There are some known weaknesses, which are the same in the Fortran version:
+
+- In 3D, beams `G` and `B` contribute to receivers which are at the same range from the
+  source as the ray. If the ray travels sideways relative to the direction from the
+  source, these receivers may be far ahead of or behind the ray. For example, with the
+  bathymetry of `test/in/Weymouth3D`, some eigenrays end 50 m away from a receiver at a
+  range of 300 m. (In our Fortran version, it is up to 345 m, due to the difference
+  explained above.) Beams `g` and `b` don't have this problem.
+- In 3D, the angle by which the ray normals are rotated when a ray is reflected by a
+  sloping boundary is always counted as positive. This affects the shape of the
+  beams, and is the main error of `g` in the 3D wedge. Rounding errors of this angle
+  can also triple with each reflection, so the results of beams which are reflected
+  many times are not reproducible between versions or compilers.
+- Simple Gaussian beams (`S`) assume that all steps of a ray have the maximum length,
+  so they are inaccurate if the steps are long.
 
 ### OALIB MATLAB Tests
 
