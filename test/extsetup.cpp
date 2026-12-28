@@ -110,6 +110,64 @@ static void TestRunError(bool blocking)
     bhc::finalize(params, outputs);
 }
 
+/// A boundary which is read from a file continues horizontally at both ends, even if it
+/// is curvilinear
+static void TestBoundaryExtension()
+{
+    const std::string name = "bathymetry_extension";
+    bhc::bhcParams<false> params;
+    bhc::bhcOutputs<false, false> outputs;
+    bhc::setup(GetInit(nullptr), params, outputs);
+    BaseSetup(params);
+    bhc::extsetup_bathymetry(params, 2, 0);
+    // The rays start at range 0, and don't get to the part which is not horizontal
+    params.bdinfo->bot.bd[0].x   = bhc::vec2(-1, 4000);
+    params.bdinfo->bot.bd[1].x   = bhc::vec2((real)-0.5, 5000);
+    params.bdinfo->bot.type[0]   = 'C';
+    params.bdinfo->bot.rangeInKm = true;
+    bool ok                      = bhc::writeenv(params, name.c_str());
+    bhc::finalize(params, outputs);
+    Check(ok, name, "writeenv");
+    Result flat = Run<false, false>(nullptr, BaseSetup<false>, nullptr);
+    double diff = Difference(flat, Run<false, false>(name.c_str(), nullptr, nullptr));
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
+    Check(
+        diff < tolerance, name,
+        "same results as with a flat bottom (" + std::to_string(diff) + ")");
+}
+
+/// The receivers of an irregular grid are pairs of ranges and depths, so the depths which
+/// are read from an environment file must stay in the same order
+static void TestIrregularGrid()
+{
+    const std::string name = "irregular_grid";
+    auto run               = [](bool irregular, const char *writeRoot) {
+        return Run<false, false>(
+            nullptr,
+            [&](bhc::bhcParams<false> &params) {
+                BaseSetup(params);
+                if(!irregular) return;
+                params.Beam->RunType[4] = 'I';
+                for(int32_t ir = 0; ir < 20; ++ir) {
+                    params.Pos->Rz[ir] = (real)(100 + 200 * (ir * 7 % 20));
+                }
+            },
+            writeRoot);
+    };
+    Result all = run(false, nullptr), irregular = run(true, name.c_str()), expected;
+    expected.ok = all.ok;
+    for(int32_t ir = 0; all.ok && ir < 20; ++ir) {
+        expected.field.push_back(all.field[(ir * 7 % 20) * 20 + ir]);
+    }
+    Check(Difference(expected, irregular) < 1e-5, name, "same as the rectilinear grid");
+    double diff
+        = Difference(irregular, Run<false, false>(name.c_str(), nullptr, nullptr));
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
+    Check(
+        diff < tolerance, name,
+        "same results from the environment file (" + std::to_string(diff) + ")");
+}
+
 /// Everything which should not depend on previous runs
 static std::vector<double> GetResults(
     const bhc::bhcParams<false> &params, const bhc::bhcOutputs<false, false> &outputs)
@@ -251,8 +309,8 @@ int main()
     // continues with the same depth
     Test<false, false>("bathymetry_curvilinear", [](bhc::bhcParams<false> &params) {
         bhc::extsetup_bathymetry(params, 6, 0);
-        const real r[] = {-20, 0, 3, 6, 8, 20},
-                   z[] = {4500, 4500, 4000, 4200, 4500, 4500};
+        const real r[] = {-12, 0, 3, 6, 8, 12},
+                   z[] = {4000, 4500, 4000, 4200, 4500, 4000};
         for(int32_t i = 0; i < 6; ++i) params.bdinfo->bot.bd[i].x = bhc::vec2(r[i], z[i]);
         params.bdinfo->bot.type[0]   = 'C';
         params.bdinfo->bot.rangeInKm = true;
@@ -324,6 +382,8 @@ int main()
         params.ssp->dirty        = true;
     });
 
+    TestBoundaryExtension();
+    TestIrregularGrid();
     TestRepeatedRuns("REAC");
     TestRepeatedRuns("EECAER");
     TestRunError(true);

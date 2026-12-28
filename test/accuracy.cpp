@@ -19,10 +19,12 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Checks the field without needing the Fortran version (or its results):
 // - It must be close to the exact solution, which is known for constant sound speed over
-//   a flat bottom and in a wedge.
+//   a flat bottom and in a wedge, also with attenuation and a solid bottom.
 // - At a receiver, it must not depend on which other receivers there are.
 // - It must not change if x and y are swapped.
-// Also, the size of the beams must match the distance between neighboring rays.
+// - It must be the sum of the arrivals.
+// Also, the size of the beams must match the distance between neighboring rays, and a
+// parabola must reflect the rays from its focus in the same direction.
 // Fails if the library was built with BHC_MATCH_FORTRAN.
 
 #include <algorithm>
@@ -57,9 +59,12 @@ struct Case {
     std::vector<double> ranges, bearings, depths; // of the receivers, in m and degrees
 };
 
+/// As a function of the position
+using Field = std::function<Cpx(const Vec &)>;
+
 /// Field of a point source, or of a line source (as normalized by BELLHOP)
 static Cpx ExactField(
-    const std::vector<Image> &images, const Vec &x, double freq, bool line)
+    const std::vector<Image> &images, const Vec &x, double freq, bool line = false)
 {
     Cpx sum = 0;
     for(const Image &im : images) {
@@ -191,6 +196,15 @@ template<bool O3D> static void SetBoundary(
     boundary.rangeInKm = false;
 }
 
+/// Same properties as the water, so there is no reflection
+template<bool O3D> static void SetNonReflecting(
+    const bhc::bhcParams<O3D> &params, bhc::HSInfo &hs)
+{
+    hs.bc     = 'A';
+    hs.alphaR = params.ssp->alphaR[0];
+    hs.rho    = params.ssp->rho[0];
+}
+
 template<bool O3D> static void SetBathymetry(
     bhc::bhcParams<O3D> &params, const std::vector<double> &x,
     const std::vector<double> &y, const std::function<double(double, double)> &depth)
@@ -207,9 +221,8 @@ template<bool O3D, bool R3D> static std::string Name(
 
 /// Checks the rms error of the complex field, relative to its rms value
 template<bool O3D, bool R3D> static void CheckExact(
-    const std::string &name, double tolerance, const Case &c,
-    const std::vector<Image> &images, bool line, const std::function<bool(Vec)> &inside,
-    const Setup<O3D> &setup)
+    const std::string &name, double tolerance, const Case &c, const Field &exactField,
+    bool line, const std::function<bool(Vec)> &inside, const Setup<O3D> &setup)
 {
     Result res = Run<O3D, R3D>(nullptr, setup, nullptr);
     // BELLHOP inverts the sign in these cases
@@ -225,10 +238,52 @@ template<bool O3D, bool R3D> static void CheckExact(
                 bhc::cpxf f = res.ok ? res.field[i++] : bhc::cpxf(NAN);
                 if(!std::isfinite(f.real()) || !std::isfinite(f.imag())) diff = INFINITY;
                 if(!inside(x)) continue;
-                Cpx exact = sign * ExactField(images, x, c.freq, line);
+                Cpx exact = sign * exactField(x);
                 diff += std::norm(Cpx(f.real(), f.imag()) - exact);
                 sum += std::norm(exact);
             }
+        }
+    }
+    double error = std::sqrt(diff / sum);
+    if(Single) tolerance += 0.015;
+    char what[100];
+    std::snprintf(
+        what, sizeof(what), "error %.2f%%, allowed %.2f%%", 100 * error, 100 * tolerance);
+    Check(error <= tolerance, name, what);
+}
+
+/// Same, for the field of a source with these images
+template<bool O3D, bool R3D> static void CheckExact(
+    const std::string &name, double tolerance, const Case &c,
+    const std::vector<Image> &images, bool line, const std::function<bool(Vec)> &inside,
+    const Setup<O3D> &setup)
+{
+    CheckExact<O3D, R3D>(
+        name, tolerance, c,
+        [&](const Vec &x) { return ExactField(images, x, c.freq, line); }, line, inside,
+        setup);
+}
+
+/// Checks the rms error of the amplitude of an incoherent run, relative to its rms value.
+/// intensity is a function of the range and depth.
+template<bool O3D, bool R3D> static void CheckIntensity(
+    const std::string &name, double tolerance, const Case &c,
+    const std::function<double(double, double)> &intensity, const Setup<O3D> &setup)
+{
+    Result res = Run<O3D, R3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            setup(params);
+            params.Beam->RunType[0] = 'I';
+        },
+        nullptr);
+    double diff = res.ok ? 0 : INFINITY, sum = 0;
+    size_t i = 0;
+    for(double z : c.depths) {
+        for(double r : c.ranges) {
+            double p = res.ok ? std::abs(res.field[i++].real()) : 0;
+            diff += std::pow(p - std::sqrt(intensity(r, z)), 2);
+            sum += intensity(r, z);
         }
     }
     double error = std::sqrt(diff / sum);
@@ -252,15 +307,88 @@ static void CheckSame(
     Check(diff <= tolerance, name, what);
 }
 
-template<bool O3D, bool R3D> static void TestFlat(char type, double tolerance)
+/// nImage is the number of images of each beam, only for Cerveny beams
+template<bool O3D, bool R3D> static void TestFlat(
+    char type, double tolerance, int32_t nImage = 1)
 {
     Case c{10, 1500, Range(500, 500, 50), {0}, Range(250, 250, 19)};
+    std::string name = Name<O3D, R3D>("flat", type);
+    if(nImage > 1) name += ", " + std::to_string(nImage) + " images";
     CheckExact<O3D, R3D>(
-        Name<O3D, R3D>("flat", type), tolerance, c, FlatImages(c.sourceDepth), false,
-        [](Vec) { return true; },
+        name, tolerance, c, FlatImages(c.sourceDepth), false, [](Vec) { return true; },
         [&](bhc::bhcParams<O3D> &params) {
             SetPositions(params, c);
             SetBeams(params, type, 401, 89.5, 41, 20, 26000);
+            params.Beam->Nimage = nImage;
+        });
+}
+
+/// The intensities of all paths are summed up. The result must not depend on how much the
+/// beams overlap.
+template<bool O3D, bool R3D> static void TestIncoherent(char type, double tolerance)
+{
+    Case c{10, 1500, Range(500, 500, 50), {0}, Range(250, 250, 19)};
+    CheckIntensity<O3D, R3D>(
+        Name<O3D, R3D>("incoherent", type), tolerance, c,
+        [&](double r, double z) {
+            double sum = 0;
+            for(const Image &im : FlatImages(c.sourceDepth)) {
+                sum += 1 / (r * r + (z - im.x.z) * (z - im.x.z));
+            }
+            return sum;
+        },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, type, 401, 89.5, 21, 10, 26000);
+        });
+}
+
+/// Volume attenuation in dB per km, for the frequency in kHz, temperature in degrees C,
+/// salinity, and depth in m (Francois and Garrison, JASA 72(6), 1982)
+static double FrancoisGarrison(double f, double T, double S, double pH, double D)
+{
+    double c  = 1412 + 3.21 * T + 1.19 * S + 0.0167 * D;
+    double f1 = 2.8 * std::sqrt(S / 35) * std::pow(10, 4 - 1245 / (273 + T));
+    double f2 = 8.17 * std::pow(10, 8 - 1990 / (273 + T)) / (1 + 0.0018 * (S - 35));
+    double boricAcid = 8.86 / c * std::pow(10, 0.78 * pH - 5) * f1 * f * f
+        / (f * f + f1 * f1);
+    double magnesiumSulfate = 21.44 * S / c * (1 + 0.025 * T)
+        * (1 - 1.37e-4 * D + 6.2e-9 * D * D) * f2 * f * f / (f * f + f2 * f2);
+    double water = (4.937e-4 - 2.59e-5 * T + 9.11e-7 * T * T - 1.5e-8 * T * T * T)
+        * (1 - 3.83e-5 * D + 4.9e-10 * D * D) * f * f;
+    return boricAcid + magnesiumSulfate + water;
+}
+
+/// Attenuation in the water, given as this value in these units, plus the volume
+/// attenuation of the second letter. Together, they must be dbPerKm.
+template<bool O3D, bool R3D> static void TestAttenuation(
+    const std::string &units, double value, double dbPerKm)
+{
+    Case c{10000, 1500, Range(500, 500, 16), {0}, Range(500, 500, 9)};
+    CheckIntensity<O3D, R3D>(
+        Name<O3D, R3D>("attenuation") + " " + units, 0.003, c,
+        [&](double r, double z) {
+            double d2 = r * r + (z - c.sourceDepth) * (z - c.sourceDepth);
+            return std::pow(10, -dbPerKm * std::sqrt(d2) / 1000 / 10) / d2;
+        },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, 'G', 401, 85, 21, 10, 11000);
+            SetNonReflecting(params, params.Bdry->Top.hs);
+            SetNonReflecting(params, params.Bdry->Bot.hs);
+            params.ssp->AttenUnit[0] = units[0];
+            params.ssp->AttenUnit[1] = units[1];
+            for(int32_t i = 0; i < params.ssp->NPts; ++i) {
+                params.ssp->alphaI[i] = (real)value;
+            }
+            params.ssp->dirty        = true;
+            params.atten->t          = 4;
+            params.atten->Salinity   = 30;
+            params.atten->pH         = (real)7.7;
+            params.atten->z_bar      = 2000;
+            params.atten->NBioLayers = 2;
+            params.atten->bio[0]     = {0, (real)Depth, 9000, 3, (real)0.1};
+            params.atten->bio[1] = {(real)(2 * Depth), (real)(3 * Depth), 10000, 5, 1};
         });
 }
 
@@ -322,6 +450,120 @@ static void TestWedge3D(char type, double tolerance)
         });
 }
 
+struct Solid {
+    const char *name;
+    double cp, cs;                     // speeds of the compressional and shear waves
+    double attenuationP, attenuationS; // in dB per wavelength
+    double rho;
+};
+
+/// Reflection coefficient for a plane wave with this grazing angle, for the time
+/// dependence exp(+i omega t). (Brekhovskikh & Lysanov, Fundamentals of Ocean Acoustics)
+static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, double angle)
+{
+    // Wavenumbers are relative to the one in the water
+    const double kx = std::cos(angle);
+    auto wavenumber = [&](double speed, double attenuation) {
+        const double dbPerNeper = 20 / std::log(10);
+        return SoundSpeed / speed * Cpx(1, -attenuation / (2 * Pi * dbPerNeper));
+    };
+    auto impedance = [&](Cpx k) {
+        Cpx kz = std::sqrt(k * k - kx * kx);
+        if(kz.imag() > 0) kz = -kz; // the wave must decay with the depth
+        return solid.rho / kz;
+    };
+    Cpx kp = wavenumber(solid.cp, solid.attenuationP), z = impedance(kp);
+    if(solid.cs > 0) {
+        Cpx ks = wavenumber(solid.cs, solid.attenuationS);
+        // Cosine of twice the grazing angle of the shear wave
+        Cpx cos2 = 2 * kx * kx / (ks * ks) - 1.0;
+        z        = z * cos2 * cos2 + impedance(ks) * (1.0 - cos2 * cos2);
+    }
+    const double zWater = rhoWater / std::sin(angle);
+    return (z - zWater) / (z + zWater);
+}
+
+/// Direct path, and one reflection at a solid halfspace below or above the water. Its
+/// boundary is flat, but the normals are calculated differently if it is curvilinear.
+template<bool O3D, bool R3D> static void TestHalfspace(
+    const Solid &solid, bool top, bool curvilinear)
+{
+    const double height = 1000, rhoWater = 1.1;
+    Case
+        c{50,
+          top ? height : Depth - height,
+          Range(500, 250, 31),
+          {0},
+          Range(top ? 250 : Depth - 2000, 250, 8)};
+    const Image direct{{0, 0, c.sourceDepth}, 1};
+    const Image reflected{{0, 0, top ? -height : Depth + height}, 1};
+    CheckExact<O3D, R3D>(
+        Name<O3D, R3D>("reflection") + (top ? " below " : " above ") + solid.name
+            + (curvilinear ? ", curvilinear" : ""),
+        0.01, c,
+        [&](const Vec &x) {
+            double angle
+                = std::atan2(std::abs(x.z - reflected.x.z), std::hypot(x.x, x.y));
+            return ExactField({direct}, x, c.freq)
+                + ReflectionCoefficient(solid, rhoWater, angle)
+                * ExactField({reflected}, x, c.freq);
+        },
+        false, [](Vec) { return true; },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, 'G', 401, 85, 41, 20, 11000);
+            for(int32_t i = 0; i < params.ssp->NPts; ++i) {
+                params.ssp->rho[i] = (real)rhoWater;
+            }
+            params.ssp->dirty = true;
+            if(curvilinear) {
+                const std::vector<double> nodes{-12000, 12000};
+                SetBoundary<O3D>(params, top, nodes, nodes, [=](double, double) {
+                    return top ? 0 : Depth;
+                });
+                (top ? params.bdinfo->top : params.bdinfo->bot).type[0] = 'C';
+            }
+            SetNonReflecting(params, params.Bdry->Top.hs);
+            SetNonReflecting(params, params.Bdry->Bot.hs);
+            bhc::HSInfo &hs = top ? params.Bdry->Top.hs : params.Bdry->Bot.hs;
+            hs.alphaR       = (real)solid.cp;
+            hs.betaR        = (real)solid.cs;
+            hs.alphaI       = (real)solid.attenuationP;
+            hs.betaI        = (real)solid.attenuationS;
+            hs.rho          = (real)solid.rho;
+        });
+}
+
+/// The vertical and horizontal components of Cerveny beams are the derivatives of the
+/// pressure. This includes the surface image of the beams.
+template<bool O3D, bool R3D> static void TestComponents()
+{
+    Case c{50, 1000, Range(2000, 700, 10), {0}, {5, 20, 50, 100, 1000, 2000}};
+    std::vector<Image> images{{{0, 0, c.sourceDepth}, 1}, {{0, 0, -c.sourceDepth}, -1}};
+    for(char component : {'V', 'H'}) {
+        CheckExact<O3D, R3D>(
+            Name<O3D, R3D>("component", component), 0.005, c,
+            [&](const Vec &x) {
+                const double d = 0.01;
+                Vec a = x, b = x;
+                (component == 'V' ? a.z : a.x) -= d;
+                (component == 'V' ? b.z : b.x) += d;
+                // Without the change of the cylindrical spreading
+                Cpx pa = ExactField(images, a, c.freq) * std::sqrt(a.x / x.x);
+                Cpx pb = ExactField(images, b, c.freq) * std::sqrt(b.x / x.x);
+                return (pb - pa) / (2 * d);
+            },
+            false, [](Vec) { return true; },
+            [&](bhc::bhcParams<O3D> &params) {
+                SetPositions(params, c);
+                SetBeams(params, 'R', 401, 80, 2, 1, 11000);
+                SetNonReflecting(params, params.Bdry->Bot.hs);
+                params.Beam->Component = component;
+                params.Beam->Nimage    = 2;
+            });
+    }
+}
+
 /// The field at a receiver must not depend on which other receivers there are
 template<bool O3D, bool R3D> static void TestReceivers(char type)
 {
@@ -335,9 +577,9 @@ template<bool O3D, bool R3D> static void TestReceivers(char type)
                 part.ranges = ranges;
                 SetPositions(params, part);
                 SetBeams(params, type, 121, 70, 25, 180, 11000);
-                // Rough bottom, rays may travel back. This is only supported by the
-                // geometric beams, so it is less rough for the others.
-                double height = std::strchr("CRS", type) == nullptr ? 400 : 20;
+                // Rough bottom, rays may travel back. This is not supported by Cerveny
+                // beams, so it is less rough for them.
+                double height = std::strchr("CR", type) == nullptr ? 400 : 20;
                 SetBathymetry<O3D>(
                     params, Range(-12000, 1500, 17), {-12000, 12000},
                     [=](double x, double) { return 4500 + height * std::sin(x * x); });
@@ -378,6 +620,141 @@ template<bool O3D, bool R3D> static void TestStepSize(char type)
             nullptr);
     };
     CheckSame(Name<O3D, R3D>("step size", type), run(100), run(3000), 2e-3);
+}
+
+/// Same, but a concave part of the surface focuses the rays. If the focus is in the
+/// middle of a step, the phase must still be right behind it. There must be no receiver
+/// at the focus (x = 3100, z = 1500), as rounding errors are large there. The remaining
+/// difference is at the edges of the beams.
+template<bool O3D, bool R3D> static void TestFocus(char type)
+{
+    Case c{50, 1500, Range(2500, 100, 50), {0}, Range(550, 100, 40)};
+    auto run = [&](double deltas) {
+        return Run<O3D, R3D>(
+            nullptr,
+            [&](bhc::bhcParams<O3D> &params) {
+                SetPositions(params, c);
+                SetBeams(params, type, 101, 60, 5, 20, 11000);
+                params.Beam->deltas       = (real)deltas;
+                std::vector<double> nodes = Range(900, 50, 27);
+                nodes.insert(nodes.begin(), -12000);
+                nodes.push_back(12000);
+                SetBoundary<O3D>(
+                    params, true, nodes, {-12000, 12000}, [](double x, double) {
+                        bool flat = x < 900 || x > 2200;
+                        return flat ? 114 : 100 + 14 * std::cos((x - 900) / 650 * Pi);
+                    });
+                params.bdinfo->top.type[0] = 'C';
+                // Only the direct and surface paths
+                SetNonReflecting(params, params.Bdry->Bot.hs);
+            },
+            nullptr);
+    };
+    CheckSame(Name<O3D, R3D>("focus", type), run(50), run(3000), 3e-3);
+}
+
+/// The receivers of an irregular grid are pairs of ranges and depths, in any order of the
+/// depths. The field there must be the same as in a rectilinear grid.
+template<bool O3D, bool R3D> static void TestIrregularGrid(char type)
+{
+    Case c{50, 1500, Range(500, 500, 20), {10, 200}, Range(500, 500, 8)};
+    if(!O3D) c.bearings = {0};
+    auto depth = [](size_t ir) { return ir * 5 % 8; };
+    auto run   = [&](bool irregular) {
+        return Run<O3D, R3D>(
+            nullptr,
+            [&](bhc::bhcParams<O3D> &params) {
+                Case grid = c;
+                if(irregular) {
+                    params.Beam->RunType[4] = 'I';
+                    grid.depths.clear();
+                    for(size_t ir = 0; ir < c.ranges.size(); ++ir) {
+                        grid.depths.push_back(c.depths[depth(ir)]);
+                    }
+                }
+                SetPositions(params, grid);
+                SetBeams(params, type, 121, 70, 25, 180, 11000);
+            },
+            nullptr);
+    };
+    Result all  = run(false), expected;
+    expected.ok = all.ok;
+    for(size_t i = 0; all.ok && i < c.bearings.size(); ++i) {
+        for(size_t ir = 0; ir < c.ranges.size(); ++ir) {
+            size_t iz = i * c.depths.size() + depth(ir);
+            expected.field.push_back(all.field[iz * c.ranges.size() + ir]);
+        }
+    }
+    CheckSame(Name<O3D, R3D>("irregular grid", type), expected, run(true), 1e-5);
+}
+
+/// If there is only one ray, the beam has no width
+template<bool O3D, bool R3D> static void TestSingleRay(char type)
+{
+    Case c{50, 1000, Range(1000, 1000, 5), {0}, Range(500, 500, 9)};
+    bool ok = true;
+    for(char runType : {'C', 'I', 'S'}) {
+        Result res = Run<O3D, R3D>(
+            nullptr,
+            [&](bhc::bhcParams<O3D> &params) {
+                SetPositions(params, c);
+                SetBeams(params, type, 2, 10, 2, 1, 11000);
+                extsetup_rayelevations(params, 1);
+                params.Angles->alpha.angles[0] = 10;
+                params.Beam->RunType[0]        = runType;
+            },
+            nullptr);
+        ok = ok && res.ok;
+        for(const bhc::cpxf &p : res.field) ok = ok && p.real() == 0 && p.imag() == 0;
+    }
+    Check(ok, Name<O3D, R3D>("single ray", type), "field is zero");
+}
+
+/// The arrivals must add up to the field, and none of them may be negligible
+template<bool O3D, bool R3D> static void TestArrivals(char type)
+{
+    Case c{50, 1500, Range(250, 500, 20), {10, 200}, Range(500, 500, 9)};
+    if(!O3D) { // also behind the source
+        c.bearings = {0};
+        c.ranges   = Range(-4750, 500, 20);
+    }
+    auto setup = [&](bhc::bhcParams<O3D> &params) {
+        SetPositions(params, c);
+        SetBeams(params, type, 121, O3D ? 70 : 180, 25, 180, 11000);
+        // Rays in directions without sound must not become arrivals
+        const std::vector<double> pattern{-180, 1, 30, 1, 40, 0, 60, 0, 70, 1, 180, 1};
+        bhc::extsetup_sbp(params, (int32_t)pattern.size() / 2);
+        Copy(pattern, params.sbp->SrcBmPat);
+        params.sbp->SBPIndB = false;
+    };
+    Result field = Run<O3D, R3D>(nullptr, setup, nullptr), sum;
+    bhc::bhcParams<O3D> params;
+    bhc::bhcOutputs<O3D, R3D> outputs;
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 100000000;
+    bhc::setup(init, params, outputs);
+    setup(params);
+    params.Beam->RunType[0]     = 'A';
+    sum.ok                      = bhc::run(params, outputs);
+    const bhc::ArrInfo *arrinfo = outputs.arrinfo;
+    const double omega          = 2 * Pi * c.freq;
+    bool valid                  = true;
+    for(size_t i = 0; sum.ok && i < field.field.size(); ++i) {
+        Cpx p = 0;
+        for(int32_t j = 0; j < arrinfo->NArr[i]; ++j) {
+            const bhc::Arrival &arr = arrinfo->Arr[i * arrinfo->MaxNArr + j];
+            valid                   = valid && arr.a > 1e-12;
+            p += arr.a * std::exp(omega * arr.delay.imag())
+                * std::polar(1.0, arr.Phase - omega * arr.delay.real());
+        }
+        if(!R3D) p = -p; // see CheckExact
+        sum.field.push_back(bhc::cpxf((float)p.real(), (float)p.imag()));
+    }
+    bhc::finalize(params, outputs);
+    std::string name = Name<O3D, R3D>("arrivals", type);
+    Check(sum.ok && valid, name, "no negligible amplitudes");
+    // The largest value is close to the source
+    CheckSame(name, field, sum, 1e-3);
 }
 
 /// Curvilinear bottom which only changes along x, or only along y
@@ -568,6 +945,42 @@ template<bool O3D, bool R3D> static void CheckNeighborRays(
         Name<O3D, R3D>("neighboring rays, " + name), what);
 }
 
+/// The bottom is a parabola which opens to the right, and the source is at its focus. So
+/// all rays must be horizontal after their first reflection. The nodes are not equally
+/// spaced.
+template<bool O3D, bool R3D> static void TestParabola()
+{
+    const double focal = 250;
+    std::vector<double> nodes;
+    for(double x = -200, step = 50; x < 8000; x += step, step = 200 - step) {
+        nodes.push_back(x);
+    }
+    auto setup = [&](bhc::bhcParams<O3D> &params) {
+        params.Pos->Sz[0]  = (real)0.001; // not exactly at the surface
+        params.Beam->Box.x = 7000;
+        SetBoundary<O3D>(params, false, nodes, {-25000, 25000}, [=](double x, double) {
+            return 2 * std::sqrt(focal * (x + focal));
+        });
+        params.bdinfo->bot.type[0] = 'C';
+    };
+    double sum          = 0;
+    const int32_t nRays = 36;
+    for(int32_t i = 0; i < nRays; ++i) {
+        double angle = INFINITY;
+        for(const RayPoint &pt : TraceRay<O3D, R3D>(setup, (25 + i) * DegToRad, 0)) {
+            if(pt.reflections == 0) continue;
+            angle = std::atan2(pt.t.z, pt.t.x) / DegToRad;
+            break;
+        }
+        sum += angle * angle;
+    }
+    double rms = std::sqrt(sum / nRays);
+    char what[100];
+    std::snprintf(what, sizeof(what), "error %.3f degrees, allowed 0.120 degrees", rms);
+    const std::string name = R3D ? "parabola 3D" : O3D ? "parabola Nx2D" : "parabola 2D";
+    Check(rms <= 0.12, name, what);
+}
+
 /// The ray is reflected several times by slopes which are not in its direction. In Nx2D,
 /// it comes back to the source.
 template<bool O3D, bool R3D> static void TestNeighborRays()
@@ -666,12 +1079,18 @@ int main()
     TestFlat<false, false>('b', 0.04);
     TestFlat<false, false>('C', 0.35);
     TestFlat<false, false>('R', 0.13);
+    TestFlat<false, false>('S', 0.22);
+    TestFlat<false, false>('C', 0.13, 3);
+    TestFlat<false, false>('R', 0.04, 3);
     TestFlat<true, false>('G', 0.13);
     TestFlat<true, false>('B', 0.14);
     TestFlat<true, false>('g', 0.01);
     TestFlat<true, false>('b', 0.04);
     TestFlat<true, false>('C', 0.35);
     TestFlat<true, false>('R', 0.13);
+    TestFlat<true, false>('S', 0.22);
+    TestFlat<true, false>('C', 0.13, 3);
+    TestFlat<true, false>('R', 0.04, 3);
     TestFlat<true, true>('G', 0.13);
     TestFlat<true, true>('B', 0.15);
     TestFlat<true, true>('g', 0.015);
@@ -680,6 +1099,7 @@ int main()
     TestWedge2D('B', 0.14);
     TestWedge2D('g', 0.002);
     TestWedge2D('b', 0.04);
+    TestWedge2D('S', 0.16);
     TestNearSource3D('G', 0.02);
     TestNearSource3D('B', 0.03);
     TestNearSource3D('g', 0.01);
@@ -689,18 +1109,83 @@ int main()
     TestWedge3D('g', 0.045);
     TestWedge3D('b', 0.05);
 
-    // Not for the other types: the widths of Gaussian beams in 2D depend on the travel
-    // time at the end of the step, and S assumes that all steps have the maximum size.
-    for(char type : {'G', 'g', 'C', 'R'}) {
+    TestIncoherent<false, false>('G', 0.035);
+    TestIncoherent<false, false>('B', 0.055);
+    TestIncoherent<false, false>('g', 0.002);
+    TestIncoherent<false, false>('b', 0.006);
+    TestIncoherent<false, false>('C', 0.16);
+    TestIncoherent<false, false>('R', 0.08);
+    TestIncoherent<false, false>('S', 0.09);
+    TestIncoherent<true, false>('G', 0.035);
+    TestIncoherent<true, false>('B', 0.055);
+    TestIncoherent<true, false>('g', 0.002);
+    TestIncoherent<true, false>('b', 0.006);
+    TestIncoherent<true, false>('C', 0.16);
+    TestIncoherent<true, false>('R', 0.08);
+    TestIncoherent<true, false>('S', 0.09);
+    TestIncoherent<true, true>('G', 0.035);
+    TestIncoherent<true, true>('B', 0.06);
+    TestIncoherent<true, true>('g', 0.006);
+    TestIncoherent<true, true>('b', 0.006);
+
+    // 1 dB per km in different units (the frequency is 10 kHz)
+    const double neper = std::log(10) / 20, wavelengths = 10000 / SoundSpeed * 1000;
+    TestAttenuation<false, false>("N ", neper / 1000, 1);
+    TestAttenuation<false, false>("F ", 1.0 / 10000, 1);
+    TestAttenuation<false, false>("M ", 1.0 / 1000, 1);
+    TestAttenuation<false, false>("W ", 1 / wavelengths, 1);
+    TestAttenuation<false, false>("Q ", Pi * wavelengths / neper, 1);
+    TestAttenuation<false, false>("L ", neper / (2 * Pi * wavelengths), 1);
+    // Volume attenuation
+    TestAttenuation<false, false>(
+        "WT", 1 / wavelengths, 1 + 0.0033 + 0.11 * 100 / 101 + 44.0 * 100 / 4200 + 0.03);
+    TestAttenuation<false, false>("WF", 0, FrancoisGarrison(10, 4, 30, 7.7, 2000));
+    TestAttenuation<false, false>("WB", 0, 0.1 / (std::pow(1 - 0.81, 2) + 1.0 / 9));
+    TestAttenuation<true, false>("W ", 1 / wavelengths, 1);
+    TestAttenuation<true, true>("W ", 1 / wavelengths, 1);
+
+    for(const Solid &solid :
+        {Solid{"sand", 1700, 0, 0.5, 0, 1.9}, Solid{"chalk", 2400, 1000, 0.2, 0.5, 2.2},
+         Solid{"basalt", 5250, 2500, 0.1, 0.2, 2.7}}) {
+        for(bool top : {false, true}) {
+            for(bool curvilinear : {false, true}) {
+                TestHalfspace<false, false>(solid, top, curvilinear);
+                TestHalfspace<true, false>(solid, top, curvilinear);
+                TestHalfspace<true, true>(solid, top, curvilinear);
+            }
+        }
+    }
+    TestComponents<false, false>();
+    TestComponents<true, false>();
+
+    // Not for the Gaussian beams B and b in 2D: their widths depend on the travel time at
+    // the end of the step.
+    for(char type : {'G', 'g', 'C', 'R', 'S'}) {
         TestStepSize<false, false>(type);
         TestStepSize<true, false>(type);
     }
     for(char type : {'G', 'g', 'B', 'b'}) TestStepSize<true, true>(type);
+    for(char type : {'G', 'g', 'S'}) {
+        TestFocus<false, false>(type);
+        TestFocus<true, false>(type);
+    }
 
     for(char type : {'G', 'B', 'g', 'b', 'C', 'R', 'S'}) {
         TestReceivers<false, false>(type);
         TestReceivers<true, false>(type);
-        if(std::strchr("CRS", type) == nullptr) TestReceivers<true, true>(type);
+        TestIrregularGrid<false, false>(type);
+        TestIrregularGrid<true, false>(type);
+        TestSingleRay<false, false>(type);
+        TestSingleRay<true, false>(type);
+        if(std::strchr("CR", type) == nullptr) { // not supported
+            TestArrivals<false, false>(type);
+            TestArrivals<true, false>(type);
+        }
+        if(std::strchr("CRS", type) == nullptr) { // only 2D and Nx2D
+            TestReceivers<true, true>(type);
+            TestIrregularGrid<true, true>(type);
+            TestArrivals<true, true>(type);
+        }
     }
     for(char type : {'G', 'B', 'g', 'b'}) {
         TestSwappedXY<false>(type);
@@ -709,6 +1194,9 @@ int main()
         TestPlaneCurvilinear<true, false>(type);
         TestPlaneCurvilinear<true, true>(type);
     }
+    TestParabola<false, false>();
+    TestParabola<true, false>();
+    TestParabola<true, true>();
     TestNeighborRays<false, false>();
     TestNeighborRays<true, false>();
     TestNeighborRays<true, true>();
