@@ -102,8 +102,8 @@ public:
         switch(GetBdry(params).hs.bc) {
         case 'V': break;
         case 'R': break;
-        case 'A': break;
-        case 'G': break;
+        case 'A': CheckHalfspace(params, GetBdry(params).hs); break;
+        case 'G': CheckFinite(params, "Grain size", GetBdry(params).hsx.Mz); break;
         case 'F': break;
         case 'W': break;
         case 'P': break;

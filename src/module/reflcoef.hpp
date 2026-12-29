@@ -135,6 +135,11 @@ public:
                 "%s reflection coefficients must be monotonically increasing",
                 s_TopBottom);
         }
+        for(int32_t i = 0; i < refltb->NPts; ++i) {
+            CheckFinite(params, "Reflection coefficient angle", refltb->r[i].theta);
+            CheckFinite(params, "Reflection coefficient", refltb->r[i].r);
+            CheckFinite(params, "Reflection coefficient phase", refltb->r[i].phi);
+        }
     }
 
     virtual void Echo(bhcParams<O3D> &params) const override

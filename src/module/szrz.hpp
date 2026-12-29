@@ -128,7 +128,11 @@ public:
 
         ValidateVector(params, Pos->Sz, Pos->NSz, DescriptionS, true);
         // In an irregular grid, the receivers may e.g. follow the bottom up and down
-        if(!IsIrregularGrid(params.Beam)) {
+        if(IsIrregularGrid(params.Beam)) {
+            for(int32_t i = 0; i < Pos->NRz; ++i) {
+                CheckFinite(params, DescriptionR, Pos->Rz[i]);
+            }
+        } else {
             ValidateVector(params, Pos->Rz, Pos->NRz, DescriptionR, true);
         }
     }

@@ -73,6 +73,13 @@ bad MunkB_ray_rot ssp 1 "-2147483648" -2 "must be at least 2"
 bad lower_half_gbt env 13 "499" -2 "Irregular grid option selected with NRz not equal"
 bad lower_half_gbt env 16 "10 0.01 /" -2 "Receiver ranges are not monotonically"
 
+# Values which can't be used in the calculation
+bad MunkB_OneBeam env 2 "nan" -2 "Frequency = nan is invalid"
+bad MunkB_OneBeam env 43 "nan nan /" -2 "RayAnglesElevation = nan is invalid"
+bad MunkB_OneBeam env 43 "$(seq 99 -2 1 | sed 's/$/ nan/' | tr '\n' ' ')" -2 "RayAnglesElevation = nan"
+bad MunkB_OneBeam env 44 "-100 5500 101" -2 "deltas = -100 is invalid"
+bad MunkB_OneBeam env 7 "200 0 /" -2 "Sound speed = 0 is invalid"
+
 # Output files which can't be opened, or can't be written to because the disk is full
 for t in ray:R shd:C arr:A arr:a; do
     ext=${t%:*}

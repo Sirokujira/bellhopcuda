@@ -41,6 +41,12 @@ public:
         ENVFile << params.freqinfo->freq0;
         ENVFile.write("! FREQ (Hz)\n");
     }
+    virtual void Validate(bhcParams<O3D> &params) const override
+    {
+        const real freq0 = params.freqinfo->freq0;
+        CheckFinite(params, "Frequency", freq0);
+        if(freq0 < RL(0.0)) EXTERR("Frequency = %g is invalid", freq0);
+    }
     virtual void Echo(bhcParams<O3D> &params) const override
     {
         PrintFileEmu &PRTFile = GetInternal(params)->PRTFile;
