@@ -98,7 +98,10 @@ template<bool O3D, bool R3D> static Result Run(
     if(res.ok) {
         const bhc::Position *Pos = params.Pos;
         size_t n = (size_t)Pos->NSz * Pos->Ntheta * Pos->NRz_per_range * Pos->NRr;
-        res.field.assign(outputs.uAllSources, outputs.uAllSources + n);
+        // There is no field if this is a ray trace run
+        if(outputs.uAllSources != nullptr) {
+            res.field.assign(outputs.uAllSources, outputs.uAllSources + n);
+        }
         if(writeRoot != nullptr) res.ok = bhc::writeenv(params, writeRoot);
     }
     bhc::finalize(params, outputs);

@@ -332,6 +332,9 @@ template<bool O3D> struct BeamStructure {
     // LP: Nsteps moved out of this struct as it's a property of a single beam.
     int32_t NBeams, Nimage, iBeamWindow;
     char Component;
+    // Type[1] is the width of Cerveny beams, which must be set for them: 'F' space
+    // filling, 'M' minimum width at the range rLoop (in km), 'W' WKB (also uses rLoop),
+    // or 'C' Cerveny (as narrow as possible everywhere)
     char Type[4];
     char RunType[7];
     bool rangeInKm;  // Box R, X, Y specified in km, converted to meters in preprocess

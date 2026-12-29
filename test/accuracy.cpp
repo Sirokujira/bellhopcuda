@@ -307,29 +307,73 @@ static void CheckSame(
     Check(diff <= tolerance, name, what);
 }
 
-/// nImage is the number of images of each beam, only for Cerveny beams
+/// nImage is the number of images of each beam, only for Cerveny beams, and so is width
 template<bool O3D, bool R3D> static void TestFlat(
-    char type, double tolerance, int32_t nImage = 1)
+    char type, double tolerance, int32_t nImage = 1, char width = 'M')
 {
     Case c{10, 1500, Range(500, 500, 50), {0}, Range(250, 250, 19)};
     std::string name = Name<O3D, R3D>("flat", type);
     if(nImage > 1) name += ", " + std::to_string(nImage) + " images";
+    if(width != 'M') name += std::string(", width ") + width;
     CheckExact<O3D, R3D>(
         name, tolerance, c, FlatImages(c.sourceDepth), false, [](Vec) { return true; },
         [&](bhc::bhcParams<O3D> &params) {
             SetPositions(params, c);
             SetBeams(params, type, 401, 89.5, 41, 20, 26000);
-            params.Beam->Nimage = nImage;
+            params.Beam->Nimage  = nImage;
+            params.Beam->Type[1] = width;
         });
+}
+
+/// The sound speed is a linear function of the depth, and there are no reflections. The
+/// rays are circles, and many of them turn around at some depth.
+template<bool O3D, bool R3D> static void TestGradient(
+    char type, double tolerance, char width = 'M')
+{
+    Case c{50, 1500, Range(500, 500, 20), {0}, Range(250, 250, 19)};
+    for(double gradient : {0.05, -0.05}) {
+        auto speed = [&](double z) { return SoundSpeed + gradient * z; };
+        std::string name
+            = Name<O3D, R3D>(gradient > 0 ? "gradient +" : "gradient -", type);
+        if(width != 'M') name += std::string(", width ") + width;
+        CheckExact<O3D, R3D>(
+            name, tolerance, c,
+            [&](const Vec &x) {
+                const double g = std::abs(gradient), dz = x.z - c.sourceDepth;
+                const double c2 = speed(c.sourceDepth) * speed(x.z);
+                const double gt = std::acosh(
+                    1 + g * g * (x.x * x.x + x.y * x.y + dz * dz) / (2 * c2));
+                return std::polar(
+                    g / (std::sqrt(c2) * std::sinh(gt)), -2 * Pi * c.freq * gt / g);
+            },
+            false, [](Vec) { return true; },
+            [&](bhc::bhcParams<O3D> &params) {
+                SetPositions(params, c);
+                SetBeams(params, type, 1601, 89, 41, 10, 11000);
+                params.Beam->Type[1] = width;
+                params.Beam->deltas  = 100;
+                params.ssp->Type     = 'C';
+                for(int32_t i = 0; i < params.ssp->NPts; ++i) {
+                    params.ssp->alphaR[i] = (real)speed(params.ssp->z[i]);
+                }
+                params.ssp->dirty = true;
+                SetNonReflecting(params, params.Bdry->Top.hs);
+                SetNonReflecting(params, params.Bdry->Bot.hs);
+                params.Bdry->Bot.hs.alphaR = (real)speed(Depth);
+            });
+    }
 }
 
 /// The intensities of all paths are summed up. The result must not depend on how much the
 /// beams overlap.
-template<bool O3D, bool R3D> static void TestIncoherent(char type, double tolerance)
+template<bool O3D, bool R3D> static void TestIncoherent(
+    char type, double tolerance, char width = 'M')
 {
+    std::string name = Name<O3D, R3D>("incoherent", type);
+    if(width != 'M') name += std::string(", width ") + width;
     Case c{10, 1500, Range(500, 500, 50), {0}, Range(250, 250, 19)};
     CheckIntensity<O3D, R3D>(
-        Name<O3D, R3D>("incoherent", type), tolerance, c,
+        name, tolerance, c,
         [&](double r, double z) {
             double sum = 0;
             for(const Image &im : FlatImages(c.sourceDepth)) {
@@ -340,6 +384,7 @@ template<bool O3D, bool R3D> static void TestIncoherent(char type, double tolera
         [&](bhc::bhcParams<O3D> &params) {
             SetPositions(params, c);
             SetBeams(params, type, 401, 89.5, 21, 10, 26000);
+            params.Beam->Type[1] = width;
         });
 }
 
@@ -606,8 +651,10 @@ template<bool O3D, bool R3D> static void TestReceivers(char type)
 }
 
 /// The maximum step size must not matter if the rays are straight
-template<bool O3D, bool R3D> static void TestStepSize(char type)
+template<bool O3D, bool R3D> static void TestStepSize(char type, char width = 'M')
 {
+    std::string name = Name<O3D, R3D>("step size", type);
+    if(width != 'M') name += std::string(", width ") + width;
     Case c{50, 1500, Range(500, 500, 20), {0}, Range(500, 500, 9)};
     auto run = [&](double deltas) {
         return Run<O3D, R3D>(
@@ -615,11 +662,12 @@ template<bool O3D, bool R3D> static void TestStepSize(char type)
             [&](bhc::bhcParams<O3D> &params) {
                 SetPositions(params, c);
                 SetBeams(params, type, 201, 70, 41, 20, 11000);
-                params.Beam->deltas = (real)deltas;
+                params.Beam->Type[1] = width;
+                params.Beam->deltas  = (real)deltas;
             },
             nullptr);
     };
-    CheckSame(Name<O3D, R3D>("step size", type), run(100), run(3000), 2e-3);
+    CheckSame(name, run(100), run(3000), 2e-3);
 }
 
 /// Same, but a concave part of the surface focuses the rays. If the focus is in the
@@ -1095,6 +1143,40 @@ int main()
     TestFlat<true, true>('B', 0.15);
     TestFlat<true, true>('g', 0.015);
     TestFlat<true, true>('b', 0.07);
+    TestFlat<false, false>('C', 0.14, 3, 'F');
+    TestFlat<false, false>('R', 0.045, 3, 'F');
+    TestFlat<false, false>('C', 0.14, 3, 'W');
+    TestFlat<false, false>('R', 0.045, 3, 'W');
+    TestFlat<false, false>('C', 0.13, 3, 'C');
+    TestFlat<false, false>('R', 0.03, 3, 'C');
+    TestFlat<true, false>('C', 0.14, 3, 'W');
+    TestFlat<true, false>('R', 0.045, 3, 'W');
+    TestFlat<true, false>('C', 0.13, 3, 'C');
+    TestFlat<true, false>('R', 0.03, 3, 'C');
+    TestGradient<false, false>('G', 0.006);
+    TestGradient<false, false>('B', 0.03);
+    TestGradient<false, false>('g', 0.006);
+    TestGradient<false, false>('b', 0.025);
+    TestGradient<false, false>('C', 0.07);
+    TestGradient<false, false>('R', 0.02);
+    TestGradient<false, false>('S', 0.04);
+    TestGradient<false, false>('C', 0.1, 'F');
+    TestGradient<false, false>('R', 0.05, 'F');
+    TestGradient<false, false>('C', 0.075, 'W');
+    TestGradient<false, false>('R', 0.025, 'W');
+    TestGradient<false, false>('C', 0.07, 'C');
+    TestGradient<false, false>('R', 0.02, 'C');
+    TestGradient<true, false>('G', 0.006);
+    TestGradient<true, false>('B', 0.03);
+    TestGradient<true, false>('g', 0.006);
+    TestGradient<true, false>('b', 0.025);
+    TestGradient<true, false>('C', 0.075, 'W');
+    TestGradient<true, false>('R', 0.025, 'W');
+    TestGradient<true, false>('S', 0.04);
+    TestGradient<true, true>('G', 0.025);
+    TestGradient<true, true>('B', 0.04);
+    TestGradient<true, true>('g', 0.025);
+    TestGradient<true, true>('b', 0.04);
     TestWedge2D('G', 0.09);
     TestWedge2D('B', 0.14);
     TestWedge2D('g', 0.002);
@@ -1116,6 +1198,10 @@ int main()
     TestIncoherent<false, false>('C', 0.16);
     TestIncoherent<false, false>('R', 0.08);
     TestIncoherent<false, false>('S', 0.09);
+    TestIncoherent<false, false>('C', 0.21, 'W');
+    TestIncoherent<false, false>('R', 0.12, 'W');
+    TestIncoherent<false, false>('C', 0.13, 'C');
+    TestIncoherent<false, false>('R', 0.04, 'C');
     TestIncoherent<true, false>('G', 0.035);
     TestIncoherent<true, false>('B', 0.055);
     TestIncoherent<true, false>('g', 0.002);
@@ -1123,6 +1209,10 @@ int main()
     TestIncoherent<true, false>('C', 0.16);
     TestIncoherent<true, false>('R', 0.08);
     TestIncoherent<true, false>('S', 0.09);
+    TestIncoherent<true, false>('C', 0.21, 'W');
+    TestIncoherent<true, false>('R', 0.12, 'W');
+    TestIncoherent<true, false>('C', 0.13, 'C');
+    TestIncoherent<true, false>('R', 0.04, 'C');
     TestIncoherent<true, true>('G', 0.035);
     TestIncoherent<true, true>('B', 0.06);
     TestIncoherent<true, true>('g', 0.006);
@@ -1165,6 +1255,10 @@ int main()
         TestStepSize<true, false>(type);
     }
     for(char type : {'G', 'g', 'B', 'b'}) TestStepSize<true, true>(type);
+    for(char width : {'F', 'W', 'C'}) {
+        TestStepSize<false, false>('C', width);
+        TestStepSize<false, false>('R', width);
+    }
     for(char type : {'G', 'g', 'S'}) {
         TestFocus<false, false>(type);
         TestFocus<true, false>(type);
