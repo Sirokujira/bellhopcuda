@@ -120,6 +120,12 @@ public:
             EXTERR(BHC_PROGRAMNAME
                    "-ReadPat: Source beam pattern angles are not monotonic");
         }
+        for(int32_t i = 0; i < sbp->NSBPPts; ++i) {
+            CheckFinite(params, "Source beam pattern angle", sbp->SrcBmPat[2 * i]);
+            const real level = sbp->SrcBmPat[2 * i + 1];
+            if(sbp->SBPIndB && level < RL(0.0) && std::isinf(level)) continue; // zero
+            CheckFinite(params, "Source beam pattern level", level);
+        }
     }
 
     virtual void Echo(bhcParams<O3D> &params) const override

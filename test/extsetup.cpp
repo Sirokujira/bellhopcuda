@@ -26,6 +26,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 #include "testlib.hpp"
@@ -235,6 +236,226 @@ static void TestRepeatedRuns(const std::string &runTypes)
     bhc::finalize(params, outputs);
 }
 
+/// The default boundaries are at the depths of the surface and the bottom, also if the
+/// user has changed these, but boundaries which the user has set up stay as they are
+template<bool O3D, bool R3D> static void TestDepth()
+{
+    const std::string name = "depth" + std::string(R3D ? "_3d" : O3D ? "_nx2d" : "");
+    const real top = 100, bottom = 3000;
+    auto base = [&](bhc::bhcParams<O3D> &params) {
+        BaseSetup(params);
+        Fill(params.Pos->Rz, 20, 200, 100);
+        params.ssp->z[0] = params.Bdry->Top.hs.Depth = top;
+        params.ssp->z[1] = params.Bdry->Bot.hs.Depth = bottom;
+        params.ssp->dirty                            = true;
+        params.Beam->deltas                          = 0; // automatic
+    };
+    auto flat = [](auto &boundary, real depth) {
+        for(int32_t i = 0; i < (O3D ? 4 : 2); ++i) {
+            const real x = i < (O3D ? 2 : 1) ? -100 : 100;
+            if constexpr(O3D) {
+                boundary.bd[i].x = bhc::vec3(x, i % 2 == 0 ? -100 : 100, depth);
+            } else {
+                boundary.bd[i].x = bhc::vec2(x, depth);
+            }
+        }
+        boundary.rangeInKm = true;
+    };
+    auto withBoundaries = [&](bhc::bhcParams<O3D> &params, real bottomDepth) {
+        base(params);
+        if constexpr(O3D) {
+            bhc::extsetup_altimetry(params, {2, 2});
+            bhc::extsetup_bathymetry(params, {2, 2}, 0);
+        } else {
+            bhc::extsetup_altimetry(params, 2);
+            bhc::extsetup_bathymetry(params, 2, 0);
+        }
+        flat(params.bdinfo->top, top);
+        flat(params.bdinfo->bot, bottomDepth);
+    };
+
+    Result res      = Run<O3D, R3D>(nullptr, base, name.c_str());
+    Result expected = Run<O3D, R3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            withBoundaries(params, bottom);
+            params.Beam->deltas = (bottom - top) / 10;
+        },
+        nullptr);
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
+    double diff            = Difference(res, expected);
+    Check(
+        diff < tolerance, name,
+        "same results as with boundaries at these depths (" + std::to_string(diff) + ")");
+    diff = Difference(res, Run<O3D, R3D>(name.c_str(), nullptr, nullptr));
+    Check(
+        diff < tolerance, name,
+        "same results from the environment file (" + std::to_string(diff) + ")");
+
+    Result shallow = Run<O3D, R3D>(
+        nullptr, [&](bhc::bhcParams<O3D> &params) { withBoundaries(params, 2500); },
+        nullptr);
+    Check(
+        std::isfinite(Difference(shallow, expected))
+            && Difference(shallow, expected) > 1e-3,
+        name, "does not move the bathymetry of the user");
+    // The points can also be changed without extsetup_bathymetry
+    Result direct = Run<O3D, R3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            base(params);
+            for(int32_t i = 0; i < (O3D ? 4 : 2); ++i) {
+                params.bdinfo->bot.bd[i].x[O3D ? 2 : 1] = 2500;
+            }
+        },
+        nullptr);
+    diff = Difference(shallow, direct);
+    Check(
+        diff < tolerance, name,
+        "does not move points changed by the user (" + std::to_string(diff) + ")");
+}
+
+/// The frequency is stored twice, but the user only has to set one of them
+static void TestFrequency()
+{
+    bhc::bhcParams<false> params;
+    bhc::bhcOutputs<false, false> outputs;
+    bhc::setup(GetInit(nullptr), params, outputs);
+    BaseSetup(params);
+    params.freqinfo->freq0 = 75;
+    bool ok                = bhc::run(params, outputs);
+    Check(
+        ok && params.freqinfo->freqVec[0] == 75, "frequency", "is written to the output");
+    bhc::finalize(params, outputs);
+}
+
+/// Values which are not valid must give an error, not a wrong result
+template<bool O3D> static void TestInvalid(
+    const std::string &name, const std::string &message, const Setup<O3D> &setup)
+{
+    Result res = Run<O3D, O3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            BaseSetup(params);
+            setup(params);
+        },
+        nullptr);
+    bool reported = messages.find(message) != std::string::npos;
+    Check(!res.ok && reported, "invalid " + name, "error is returned");
+}
+
+static void TestInvalidValues()
+{
+    const real nan = std::numeric_limits<real>::quiet_NaN();
+    const real inf = std::numeric_limits<real>::infinity();
+    using P2       = bhc::bhcParams<false>;
+    using P3       = bhc::bhcParams<true>;
+
+    // Also if there is only one value, so the order can't be wrong
+    TestInvalid<false>("elevation angle", "RayAnglesElevation = ", [&](P2 &params) {
+        bhc::extsetup_rayelevations(params, 1);
+        params.Angles->alpha.angles[0] = nan;
+    });
+    TestInvalid<false>("last elevation angle", "RayAnglesElevation = ", [&](P2 &params) {
+        params.Angles->alpha.angles[100] = inf;
+    });
+    TestInvalid<true>("bearing angle", "RayAnglesBearing = ", [&](P3 &params) {
+        bhc::extsetup_raybearings(params, 1);
+        params.Angles->beta.angles[0] = nan;
+    });
+    TestInvalid<true>("receiver bearing", " is invalid", [&](P3 &params) {
+        bhc::extsetup_rcvrbearings(params, 1);
+        params.Pos->theta[0] = nan;
+    });
+    TestInvalid<false>("source depth", " is invalid", [&](P2 &params) {
+        params.Pos->Sz[0] = (float)nan;
+    });
+    TestInvalid<true>("source x", " is invalid", [&](P3 &params) {
+        params.Pos->Sx[0] = (float)nan;
+    });
+    TestInvalid<false>("receiver range", "Receiver ranges = ", [&](P2 &params) {
+        bhc::extsetup_rcvrranges(params, 1);
+        params.Pos->Rr[0] = nan;
+    });
+    TestInvalid<false>("receiver depth", " is invalid", [&](P2 &params) {
+        params.Beam->RunType[4] = 'I'; // in any order
+        params.Pos->Rz[1]       = (float)nan;
+    });
+    for(real f : {nan, inf, (real)-50}) {
+        TestInvalid<false>("frequency", "Frequency = ", [&](P2 &params) {
+            params.freqinfo->freq0 = f;
+        });
+    }
+    for(real d : {nan, inf, (real)-100}) {
+        TestInvalid<false>("step length", "deltas = ", [&](P2 &params) {
+            params.Beam->deltas = d;
+        });
+    }
+    TestInvalid<false>("box", "box", [&](P2 &params) { params.Beam->Box.x = nan; });
+    TestInvalid<true>("box depth", "box", [&](P3 &params) { params.Beam->Box.z = nan; });
+    for(real z : {nan, inf}) {
+        TestInvalid<true>("bottom depth", "bottom depth = ", [&](P3 &params) {
+            params.Bdry->Bot.hs.Depth = z;
+        });
+    }
+    TestInvalid<true>("bottom depth", "must be below the surface", [&](P3 &params) {
+        params.Bdry->Bot.hs.Depth = -10;
+    });
+    for(real c : {nan, (real)0, (real)-1500}) {
+        TestInvalid<false>("sound speed", "Sound speed = ", [&](P2 &params) {
+            params.ssp->alphaR[1] = c;
+            params.ssp->dirty     = true;
+        });
+        TestInvalid<false>("sound speed (quad)", "Sound speed = ", [&](P2 &params) {
+            bhc::extsetup_ssp_quad(params, 2, 2);
+            Fill(params.ssp->cMat, 4, 1500, 0);
+            params.ssp->cMat[3] = c;
+            Fill(params.ssp->Seg.r, 2, -20, 40);
+            params.ssp->rangeInKm = true;
+        });
+    }
+    TestInvalid<false>("density (quad)", "rho = ", [&](P2 &params) {
+        bhc::extsetup_ssp_quad(params, 2, 2);
+        Fill(params.ssp->cMat, 4, 1500, 0);
+        params.ssp->rho[1] = nan;
+        Fill(params.ssp->Seg.r, 2, -20, 40);
+        params.ssp->rangeInKm = true;
+    });
+    TestInvalid<false>("attenuation", "alphaI = ", [&](P2 &params) {
+        params.ssp->alphaI[1] = nan;
+        params.ssp->dirty     = true;
+    });
+    TestInvalid<false>("halfspace", "alphaR = ", [&](P2 &params) {
+        params.Bdry->Bot.hs.bc     = 'A';
+        params.Bdry->Bot.hs.alphaR = nan;
+        params.Bdry->Bot.hs.rho    = 1.5;
+    });
+    TestInvalid<false>("bathymetry", "Bathymetry = ", [&](P2 &params) {
+        bhc::extsetup_bathymetry(params, 3, 0);
+        params.bdinfo->bot.bd[0].x   = bhc::vec2(-20, 5000);
+        params.bdinfo->bot.bd[1].x   = bhc::vec2(5, nan);
+        params.bdinfo->bot.bd[2].x   = bhc::vec2(20, 5000);
+        params.bdinfo->bot.rangeInKm = true;
+    });
+    TestInvalid<false>("reflection coefficient", "coefficient = ", [&](P2 &params) {
+        bhc::extsetup_brc(params, 2);
+        params.refl->bot.r[0]      = {0, nan, 0};
+        params.refl->bot.r[1]      = {90, 0.5, 0};
+        params.refl->bot.inDegrees = true;
+    });
+    TestInvalid<false>("source beam pattern", "pattern level = ", [&](P2 &params) {
+        bhc::extsetup_sbp(params, 2);
+        const real pat[] = {-180, nan, 180, 1};
+        std::copy(pat, pat + 4, params.sbp->SrcBmPat);
+    });
+    TestInvalid<false>("epsilon multiplier", "multiplier = ", [&](P2 &params) {
+        params.Beam->RunType[1]    = 'C';
+        params.Beam->Type[1]       = 'M';
+        params.Beam->Type[2]       = 'S';
+        params.Beam->epsMultiplier = nan;
+    });
+}
+
 /// It must be possible to call finalize() if setup() failed, however early
 template<bool O3D, bool R3D> void TestSetupError()
 {
@@ -382,6 +603,11 @@ int main()
         params.ssp->dirty        = true;
     });
 
+    TestDepth<false, false>();
+    TestDepth<true, true>();
+    TestDepth<true, false>();
+    TestFrequency();
+    TestInvalidValues();
     TestBoundaryExtension();
     TestIrregularGrid();
     TestRepeatedRuns("REAC");

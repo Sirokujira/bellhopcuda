@@ -435,6 +435,7 @@ struct bhcInternal {
     bool noEnvFil;
     bool blocking;
     uint8_t dim;
+    real defaultBdryDepth[2]; // of the default top and bottom, see module::Boundary
     STD::atomic<int32_t> totalJobs;
     STD::atomic<int32_t> activeThreadCount;
     STD::atomic<int32_t> completedRayCount;
@@ -451,7 +452,8 @@ struct bhcInternal {
           noEnvFil(init.FileRoot == nullptr), blocking(true), dim(r3d       ? 3
                                                                       : o3d ? 4
                                                                             : 2),
-          totalJobs(1), activeThreadCount(0), completedRayCount(0)
+          defaultBdryDepth{RL(0.0), RL(0.0)}, totalJobs(1), activeThreadCount(0),
+          completedRayCount(0)
     {}
 };
 

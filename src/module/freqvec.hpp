@@ -89,6 +89,13 @@ public:
                 Description, Units);
         }
     }
+    virtual void Preprocess(bhcParams<O3D> &params) const override
+    {
+        // The user may have changed freq0
+        if(params.Bdry->Top.hs.Opt[5] != 'B' && params.freqinfo->Nfreq == 1) {
+            params.freqinfo->freqVec[0] = params.freqinfo->freq0;
+        }
+    }
     virtual void Finalize(bhcParams<O3D> &params) const override
     {
         trackdeallocate(params, params.freqinfo->freqVec);

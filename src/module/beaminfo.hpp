@@ -124,15 +124,26 @@ public:
     virtual void Validate(bhcParams<O3D> &params) const override
     {
         BeamStructure<O3D> *Beam = params.Beam;
-        Preprocess(params);
+        // The automatic step size must only be selected in Preprocess: this is also
+        // called for the default parameters, before the user changes the depth.
+        MoveBeamType(params);
+        BoxToMeters(params);
 
-        bool boxerr = Beam->Box.x <= RL(0.0) || Beam->Box.y <= RL(0.0);
-        if constexpr(O3D) boxerr = boxerr || Beam->Box.z <= RL(0.0);
-        if(boxerr) { EXTERR("ReadEnvironment: Beam box not set up correctly"); }
+        CheckFinite(params, "Step length, deltas", Beam->deltas);
+        if(Beam->deltas < RL(0.0)) {
+            EXTERR("Step length, deltas = %g is invalid", Beam->deltas);
+        }
+
+        // Also an error if NaN
+        bool boxok = Beam->Box.x > RL(0.0) && Beam->Box.y > RL(0.0);
+        if constexpr(O3D) boxok = boxok && Beam->Box.z > RL(0.0);
+        if(!boxok) { EXTERR("ReadEnvironment: Beam box not set up correctly"); }
 
         if(IsGeometricInfl(Beam) || IsSGBInfl(Beam)) {
             NULLSTATEMENT;
         } else if(IsCervenyInfl(Beam)) {
+            CheckFinite(params, "Epsilon multiplier", Beam->epsMultiplier);
+            CheckFinite(params, "Range for choosing beam width", Beam->rLoop);
             switch(Beam->Type[2]) {
             case 'D': break;
             case 'Z': break;
@@ -222,12 +233,7 @@ public:
     {
         BeamStructure<O3D> *Beam = params.Beam;
         MoveBeamType(params);
-
-        if(Beam->rangeInKm) {
-            Beam->rangeInKm = false;
-            Beam->Box.x *= FL(1000.0);                   // convert km to m
-            if constexpr(O3D) Beam->Box.y *= FL(1000.0); // convert km to m
-        }
+        BoxToMeters(params);
 
         // Automatic step size selection
         if(NearlyZero(Beam->deltas)) {
@@ -238,6 +244,14 @@ public:
     }
 
 private:
+    void BoxToMeters(bhcParams<O3D> &params) const
+    {
+        BeamStructure<O3D> *Beam = params.Beam;
+        if(!Beam->rangeInKm) return;
+        Beam->rangeInKm = false;
+        Beam->Box.x *= FL(1000.0);                   // convert km to m
+        if constexpr(O3D) Beam->Box.y *= FL(1000.0); // convert km to m
+    }
     void MoveBeamType(bhcParams<O3D> &params) const
     {
         BeamStructure<O3D> *Beam = params.Beam;

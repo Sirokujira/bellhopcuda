@@ -59,4 +59,15 @@ public:
     virtual void Finalize(bhcParams<O3D> &) const {}
 };
 
+/// Properties of the medium above or below the ocean which are set by the user
+template<bool O3D> inline void CheckHalfspace(
+    const bhcParams<O3D> &params, const HSInfo &hs)
+{
+    CheckFinite(params, "Halfspace alphaR", hs.alphaR);
+    CheckFinite(params, "Halfspace betaR", hs.betaR);
+    CheckFinite(params, "Halfspace rho", hs.rho);
+    CheckFinite(params, "Halfspace alphaI", hs.alphaI);
+    CheckFinite(params, "Halfspace betaI", hs.betaI);
+}
+
 }} // namespace bhc::module

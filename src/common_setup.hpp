@@ -256,7 +256,14 @@ template<bool O3D> inline void CheckTotalCount(
 // Vector input related
 ////////////////////////////////////////////////////////////////////////////////
 
-template<typename T> inline void Sort(T *arr, size_t n) { std::sort(arr, arr + n); }
+template<typename T> inline void Sort(T *arr, size_t n)
+{
+    // NaN at the end. (They are not valid, but this is only checked later, and std::sort
+    // may access memory outside of the array if the order is not consistent.)
+    std::sort(arr, arr + n, [](const T &a, const T &b) {
+        return a < b || (std::isnan(b) && !std::isnan(a));
+    });
+}
 template<> inline void Sort(cpx *arr, size_t n)
 {
     // Workaround because both libstdc++ and libcu++ provide swap
@@ -458,11 +465,21 @@ template<bool O3D, typename REAL, typename PREC = REAL> inline void ReadVector(
     Sort(x, Nx);
 }
 
+/**
+ * Values which are not finite would not give an error later, but wrong results
+ */
+template<bool O3D> inline void CheckFinite(
+    const bhcParams<O3D> &params, const char *Description, double x)
+{
+    if(!std::isfinite(x)) EXTERR("%s = %g is invalid", Description, x);
+}
+
 template<bool O3D, typename REAL> inline void ValidateVector(
     bhcParams<O3D> &params, REAL *&x, int32_t &Nx, const char *Description,
     bool repeatOK = false)
 {
     if(Nx <= 0) { EXTERR("ValidateVector: Number of %s must be positive", Description); }
+    for(int32_t i = 0; i < Nx; ++i) CheckFinite(params, Description, x[i]);
     if(!monotonic(x, Nx, repeatOK)) {
         EXTERR("ValidateVector: %s are not monotonically increasing", Description);
     }

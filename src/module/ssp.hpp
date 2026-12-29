@@ -317,6 +317,14 @@ public:
     virtual void Validate(bhcParams<O3D> &params) const override
     {
         SSPStructure *ssp = params.ssp;
+
+        CheckFinite(params, "Ocean surface depth", params.Bdry->Top.hs.Depth);
+        CheckFinite(params, "Ocean bottom depth", params.Bdry->Bot.hs.Depth);
+        if(!(params.Bdry->Bot.hs.Depth > params.Bdry->Top.hs.Depth)) {
+            EXTERR("Ocean bottom (Bdry->Bot.hs.Depth) must be below the surface "
+                   "(Bdry->Top.hs.Depth)");
+        }
+
         switch(ssp->Type) {
         case 'N': break;
         case 'C': break;
@@ -388,6 +396,23 @@ public:
         }
         if(!monotonic(ssp->z, ssp->NPts)) {
             EXTERR("PreprocessSSP: The depths in the SSP must be monotone increasing");
+        }
+        if(ssp->Type == 'Q' || ssp->Type == 'H') {
+            // For hexahedral, the other properties may be NaN, see SegZToZ
+            const size_t n = (size_t)ssp->Nz
+                * (O3D ? (size_t)ssp->Nx * ssp->Ny : (size_t)ssp->Nr);
+            for(size_t i = 0; i < n; ++i) CheckSpeed(params, ssp->cMat[i]);
+            for(int32_t i = 0; ssp->Type == 'Q' && i < ssp->NPts; ++i) {
+                CheckFinite(params, "SSP: rho", ssp->rho[i]);
+            }
+        } else if(ssp->Type != 'A') {
+            for(int32_t i = 0; i < ssp->NPts; ++i) {
+                CheckSpeed(params, ssp->alphaR[i]);
+                CheckFinite(params, "SSP: betaR", ssp->betaR[i]);
+                CheckFinite(params, "SSP: rho", ssp->rho[i]);
+                CheckFinite(params, "SSP: alphaI", ssp->alphaI[i]);
+                CheckFinite(params, "SSP: betaI", ssp->betaI[i]);
+            }
         }
 
         if(ssp->z[0] != params.Bdry->Top.hs.Depth) {
@@ -583,6 +608,11 @@ private:
         ssp->rho[i]    = RL(1.0);
         ssp->betaR[i]  = RL(0.0);
         ssp->betaI[i]  = RL(0.0);
+    }
+    static void CheckSpeed(const bhcParams<O3D> &params, real c)
+    {
+        CheckFinite(params, "SSP: Sound speed", c);
+        if(c <= RL(0.0)) EXTERR("SSP: Sound speed = %g is invalid", c);
     }
     inline void SegZToZ(bhcParams<O3D> &params) const
     {
