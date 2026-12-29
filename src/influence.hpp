@@ -283,6 +283,24 @@ template<bool O3D, bool R3D> HOST_DEVICE inline cpx PickEpsilon(
             halfwidth  = STD::sqrt(FL(2.0) * c * FL(1000.0) * Beam->rLoop / omega);
             defaultEps = true;
         } else if(IsBeamWidthWKB(Beam)) {
+#ifndef BHC_MATCH_FORTRAN
+            // The real part (initial curvature) matches the wave fronts of the WKB
+            // solution. The imaginary part gives the beams a finite width, the same as
+            // for minimum width beams. Without it, they are singular at caustics. The
+            // real part is infinite if there is no gradient, so limit it.
+            halfwidth          = RL(0.0);
+            const real epsImag = c * RL(1000.0) * Beam->rLoop;
+            const real num     = -STD::sin(angle) * SQ(c);
+            const real den     = SQ(STD::cos(angle)) * DEP(gradc);
+            real epsReal       = epsImag;
+            if(STD::abs(num) < epsImag * STD::abs(den)) {
+                epsReal = num / den;
+            } else if(
+                (num < RL(0.0) && den > RL(0.0)) || (num > RL(0.0) && den < RL(0.0))) {
+                epsReal = -epsImag;
+            }
+            epsilonOpt = cpx(epsReal, epsImag);
+#else
             if(O3D) {
                 RunWarning(errState, BHC_WARN_WKB_UNIMPLEMENTED_3D);
             } else {
@@ -292,8 +310,12 @@ template<bool O3D, bool R3D> HOST_DEVICE inline cpx PickEpsilon(
                     ? RL(1e10)
                     : ((-STD::sin(angle) / STD::cos(SQ(angle))) * c * c / cz);
             }
+#endif
         } else if(IsBeamWidthCerveny(Beam)) {
+#ifdef BHC_MATCH_FORTRAN
             RunWarning(errState, BHC_WARN_CERVENY_WIDTH_BUGGY);
+#endif
+            // Not used, see Compute_eps_pB_qB
         } else {
             RunWarning(errState, BHC_WARN_INVALID_WIDTH_BUGGY);
         }
@@ -358,17 +380,55 @@ template<typename CFG, bool O3D> HOST_DEVICE inline cpx Compute_gamma(
     }
 }
 
+/**
+ * p, q: of the ray, at its point or interpolated between two points
+ */
 template<bool O3D> HOST_DEVICE inline void Compute_eps_pB_qB(
-    cpx &eps, cpx &pB, cpx &qB, const rayPt<false> &point,
+    cpx &eps, cpx &pB, cpx &qB, const vec2 &p, const vec2 &q,
     const InfluenceRayInfo<false> &inflray, const BeamStructure<O3D> *Beam)
 {
     if(IsBeamWidthCerveny(Beam)) {
-        eps = J * STD::abs(point.q.x / point.q.y);
+#ifdef BHC_MATCH_FORTRAN
+        eps = J * STD::abs(q.x / q.y);
+#else
+        // q.x is zero at a point source
+        const real tiny = RL(1e-10);
+        eps = J * (bhc::max(STD::abs(q.x), tiny) / bhc::max(STD::abs(q.y), tiny));
+#endif
     } else {
         eps = inflray.epsilon1;
     }
-    pB = point.p.x + eps * point.p.y;
-    qB = point.q.x + eps * point.q.y;
+    pB = p.x + eps * p.y;
+    qB = q.x + eps * q.y;
+}
+
+/**
+ * Whether epsilon changes along the ray, so it is different within a step
+ */
+template<bool O3D> HOST_DEVICE inline bool IsEpsilonVariable(
+    [[maybe_unused]] const BeamStructure<O3D> *Beam)
+{
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version mixes up the values at the start and end of the step.
+    return false;
+#else
+    return IsBeamWidthCerveny(Beam);
+#endif
+}
+
+/**
+ * Factor of the pressure of a beam, with the principal branch of the root of q
+ */
+HOST_DEVICE inline cpx CervenyFactor(real c, const cpx &eps, const cpx &q)
+{
+#ifdef BHC_MATCH_FORTRAN
+    // The Fortran version ignores the phase of eps, which matters for WKB beams.
+    return STD::sqrt(c * STD::abs(eps) / q);
+#else
+    // eps is purely imaginary for all other beam widths
+    if(eps.real() == RL(0.0)) return STD::sqrt(c * STD::abs(eps) / q);
+    return STD::sqrt(-J * c * eps) * STD::sqrt(RL(1.0) / q);
+#endif
 }
 
 /**
@@ -383,10 +443,10 @@ HOST_DEVICE inline cpx CervenyIntensity(
     // The beams are normalized so that the sum of their pressures is right. The sum of
     // the squares depends on how much the beams overlap. Correct this, based on the
     // integral of a Gaussian. The result is the same everywhere along the ray.
-    // Not for beam widths (WKB) which are not finite, or if there is only one ray.
+    // Not if there is only one ray.
     if(eps.imag() > RL(0.0) && inflray.Dalpha > RL(0.0)) {
-        intensity *= inflray.c0
-            / (inflray.Dalpha * STD::sqrt(FL(0.5) * inflray.freq0 * eps.imag()));
+        intensity *= inflray.c0 * STD::sqrt(eps.imag())
+            / (inflray.Dalpha * STD::abs(eps) * STD::sqrt(FL(0.5) * inflray.freq0));
     }
 #endif
     return intensity;
@@ -418,10 +478,17 @@ HOST_DEVICE inline real Hermite(real x, real x1, real x2)
  * Checks for a branch cut crossing and updates kmah accordingly
  */
 template<bool O3D> HOST_DEVICE inline void BranchCut(
-    const cpx &q1C, const cpx &q2C, int32_t &kmah, const BeamStructure<O3D> *Beam)
+    const cpx &q1C, const cpx &q2C, int32_t &kmah,
+    [[maybe_unused]] const BeamStructure<O3D> *Beam)
 {
     real q1, q2;
-    if(IsBeamWidthWKB(Beam)) {
+#ifdef BHC_MATCH_FORTRAN
+    // In the Fortran version, eps is real for WKB beams, so q is also real.
+    const bool realq = IsBeamWidthWKB(Beam);
+#else
+    const bool realq = false;
+#endif
+    if(realq) {
         q1 = q1C.real();
         q2 = q2C.real();
     } else {
@@ -587,6 +654,18 @@ template<bool O3D, bool R3D> inline void PreRun_Influence(bhcParams<O3D> &params
                             "BELLHOP3D, but is supported by " BHC_PROGRAMNAME);
 #endif
                 }
+#ifndef BHC_MATCH_FORTRAN
+                if(IsBeamWidthWKB(params.Beam)) {
+#ifdef BHC_LIMIT_FEATURES
+                    EXTERR("Nx2D WKB beams are not supported by BELLHOP3D "
+                           "but can be supported by " BHC_PROGRAMNAME " if you turn off "
+                           "BHC_LIMIT_FEATURES");
+#else
+                    EXTWARN("Warning: Nx2D WKB beams are not supported by "
+                            "BELLHOP3D, but are supported by " BHC_PROGRAMNAME);
+#endif
+                }
+#endif
             }
             if(!IsTLRun(params.Beam)) {
                 EXTERR("Cerveny influence does not support eigenrays or arrivals");
@@ -740,7 +819,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
     if constexpr(CFG::infl::IsCerveny() && CFG::infl::IsCartesian() && !R3D) {
         // LP: Partially supported in Nx2D (O3D but not R3D)
         cpx eps0, pB0, qB0;
-        Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0, inflray, Beam);
+        Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0.p, point0.q, inflray, Beam);
+        if(IsEpsilonVariable(Beam)) { // See Step_InfluenceCervenyCart
+            pB0 = RL(0.0);
+            qB0 = RL(1.0);
+        }
         inflray.gamma
             = Compute_gamma<CFG, O3D>(point0, pB0, qB0, org, ssp, iSeg, errState);
     } else {
@@ -767,8 +850,8 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
 
-    Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0, inflray, Beam);
-    Compute_eps_pB_qB<O3D>(eps1, pB1, qB1, point1, inflray, Beam);
+    Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0.p, point0.q, inflray, Beam);
+    Compute_eps_pB_qB<O3D>(eps1, pB1, qB1, point1.p, point1.q, inflray, Beam);
     gamma0 = pB0 / qB0;
     gamma1 = pB1 / qB1;
 
@@ -813,12 +896,20 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                     // receiver has another depth
                     if(ownDepths && ir != idepth) continue;
                     real w, n, nSq, c;
-                    cpx q, gamma, tau, contri;
+                    cpx q, gamma, tau, contri, eps;
                     w     = (Pos->Rr[ir] - rA) / (rB - rA);
                     q     = qB0 + w * (qB1 - qB0);
                     gamma = gamma0 + w * (gamma1 - gamma0);
-                    n     = nA + w * (nB - nA);
-                    nSq   = SQ(n);
+                    eps   = eps1;
+                    if(IsEpsilonVariable(Beam)) {
+                        cpx pB;
+                        Compute_eps_pB_qB<O3D>(
+                            eps, pB, q, point0.p + w * (point1.p - point0.p),
+                            point0.q + w * (point1.q - point0.q), inflray, Beam);
+                        gamma = pB / q;
+                    }
+                    n   = nA + w * (nB - nA);
+                    nSq = SQ(n);
                     if(gamma.imag() > 0) {
 #ifndef BHC_USE_FLOATS
                         RunWarning(errState, BHC_WARN_UNBOUNDED_BEAM);
@@ -830,8 +921,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                        < inflray.iBeamWindow2) { // Within beam window?
                         c      = point0.c;
                         tau    = point0.tau + w * (point1.tau - point0.tau);
-                        contri = inflray.Ratio1 * point1.Amp
-                            * STD::sqrt(c * STD::abs(eps1) / q)
+                        contri = inflray.Ratio1 * point1.Amp * CervenyFactor(c, eps, q)
                             * STD::exp(
                                      -J
                                      * (inflray.omega * (tau + FL(0.5) * gamma * nSq)
@@ -881,7 +971,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyRa
                         // LP: Non-TL runs not handled correctly.
                         if constexpr(CFG::run::IsTL()) {
                             if(!IsCoherentRun(Beam)) {
-                                contri = CervenyIntensity(contri, eps1, inflray);
+                                contri = CervenyIntensity(contri, eps, inflray);
                             }
                         }
                         contri *= Hermite(n, inflray.RadMax, FL(2.0) * inflray.RadMax);
@@ -917,17 +1007,22 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
     // During reflection imag(q) is constant and adjacent normals cannot bracket
     // a segment of the TL line, so no special treatment is necessary
 
-    Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0, inflray, Beam);
-    Compute_eps_pB_qB<O3D>(eps1, pB1, qB1, point1, inflray, Beam);
+    Compute_eps_pB_qB<O3D>(eps0, pB0, qB0, point0.p, point0.q, inflray, Beam);
+    Compute_eps_pB_qB<O3D>(eps1, pB1, qB1, point1.p, point1.q, inflray, Beam);
 
     // Form gamma and KMAH index
     // Treatment of KMAH index is incorrect for 'Cerveny' style beam width BeamType
-    gamma0        = inflray.gamma;
-    gamma1        = Compute_gamma<CFG, O3D>(point1, pB1, qB1, org, ssp, iSeg, errState);
-    inflray.gamma = gamma1;
-
     int32_t old_kmah = inflray.kmah;
     BranchCut<O3D>(qB0, qB1, inflray.kmah, Beam);
+
+    gamma0 = inflray.gamma;
+    if(IsEpsilonVariable(Beam)) {
+        // Only the part due to the gradient, the rest is added at the receiver
+        pB1 = RL(0.0);
+        qB1 = RL(1.0);
+    }
+    gamma1        = Compute_gamma<CFG, O3D>(point1, pB1, qB1, org, ssp, iSeg, errState);
+    inflray.gamma = gamma1;
 
 #ifdef BHC_MATCH_FORTRAN
     if(is == 0) return true; // LP: Skips the first valid pair.
@@ -955,7 +1050,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
     for(int32_t ir = irA + 1; ir <= irB; ++ir) {
         real w, c;
         vec2 x, rayt;
-        cpx q, tau, gamma, cnst;
+        cpx q, tau, gamma, cnst, eps;
         w     = (Pos->Rr[ir] - rA) / (rB - rA);
         x     = point0.x + w * (point1.x - point0.x);
         rayt  = point0.t + w * (point1.t - point0.t);
@@ -963,6 +1058,14 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
         q     = qB0 + w * (qB1 - qB0);
         tau   = point0.tau + w * (point1.tau - point0.tau);
         gamma = gamma0 + w * (gamma1 - gamma0);
+        eps   = eps0;
+        if(IsEpsilonVariable(Beam)) {
+            cpx pB;
+            Compute_eps_pB_qB<O3D>(
+                eps, pB, q, point0.p + w * (point1.p - point0.p),
+                point0.q + w * (point1.q - point0.q), inflray, Beam);
+            gamma += FL(0.5) * pB / q * SQ(c * rayt.x);
+        }
 
         if(gamma.imag() > FL(0.0)) {
 #ifndef BHC_USE_FLOATS
@@ -971,7 +1074,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
             continue;
         }
 
-        cnst = inflray.Ratio1 * STD::sqrt(c * STD::abs(eps0) / q);
+        cnst = inflray.Ratio1 * CervenyFactor(c, eps, q);
 
         // Get correct branch of STD::sqrt
         int32_t kmah = old_kmah;
@@ -1012,7 +1115,7 @@ template<typename CFG, bool O3D> HOST_DEVICE inline bool Step_InfluenceCervenyCa
             if constexpr(CFG::run::IsTL()) {
                 contri = cnst * contri;
                 if(!IsCoherentRun(Beam)) {
-                    contri = CervenyIntensity(contri, eps0, inflray);
+                    contri = CervenyIntensity(contri, eps, inflray);
                 }
             }
 

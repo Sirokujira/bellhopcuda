@@ -454,6 +454,29 @@ static void TestInvalidValues()
         params.Beam->Type[2]       = 'S';
         params.Beam->epsMultiplier = nan;
     });
+    TestInvalid<false>("epsilon multiplier", "must be positive", [&](P2 &params) {
+        params.Beam->RunType[1]    = 'C';
+        params.Beam->Type[1]       = 'F';
+        params.Beam->epsMultiplier = 0;
+    });
+    for(char width : {'M', 'W'}) {
+        TestInvalid<true>("range for beam width", "must be positive", [&](P3 &params) {
+            params.Beam->RunType[1] = 'R';
+            params.Beam->Type[1]    = width;
+            params.Beam->rLoop      = -1;
+        });
+    }
+    TestInvalid<false>("beam width", "Unknown beam width", [&](P2 &params) {
+        params.Beam->RunType[1] = 'R'; // The default width is not set
+    });
+    Result res = Run<false, false>(
+        nullptr,
+        [](P2 &params) {
+            params.Beam->RunType[0] = 'R';
+            params.Beam->RunType[1] = 'R';
+        },
+        nullptr);
+    Check(res.ok, "ray run without a beam width", "no error");
 }
 
 /// It must be possible to call finalize() if setup() failed, however early

@@ -144,6 +144,27 @@ public:
         } else if(IsCervenyInfl(Beam)) {
             CheckFinite(params, "Epsilon multiplier", Beam->epsMultiplier);
             CheckFinite(params, "Range for choosing beam width", Beam->rLoop);
+            // Not read from the file and not used if this is a ray trace run
+            const char width = IsRayRun(Beam) ? 'F' : Beam->Type[1];
+            if(Beam->epsMultiplier <= RL(0.0)) {
+                EXTERR("Epsilon multiplier = %g must be positive", Beam->epsMultiplier);
+            }
+            switch(width) {
+            case 'F': break;
+            case 'C': break;
+            case 'M': [[fallthrough]];
+            case 'W':
+                if(Beam->rLoop <= RL(0.0)) {
+                    EXTERR(
+                        "Range for choosing beam width = %g must be positive",
+                        Beam->rLoop);
+                }
+                break;
+            default:
+                EXTERR(
+                    "ReadEnvironment: Unknown beam width '%c', must be F, M, W or C",
+                    width);
+            }
             switch(Beam->Type[2]) {
             case 'D': break;
             case 'Z': break;

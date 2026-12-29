@@ -123,6 +123,14 @@ differ from our Fortran version:
   - For beams `R`, the image from the bottom (if there are 3 images) is at the wrong
     ranges. The components `V` and `H` are wrong near the surface and bottom, as the
     directions of the images are not taken into account.
+  - For beams `R` and `C` with the option `W` for the beam width (WKB), the phase is off
+    by 45 degrees or more, and the beams are infinitely wide, so the field is wrong by
+    75 % or more even without any reflections. In Nx2D, this option is not implemented
+    (the field is zero or NaN). With our version, these beams have the same initial
+    curvature (with a wrong cosine corrected, and limited where the sound speed is
+    constant) and the same width as with the option `M`.
+  - With the option `C` for the beam width, the width changes along the ray, but this is
+    ignored within each step, and the first step has no influence.
   - If a ray reaches a caustic in the middle of a step, the phase changes due to previous
     reflections are ignored in the rest of this step. (Not for beams `R` and `C`.)
   - In 2D, the interpolated normals of a curvilinear boundary are not used if its type
@@ -204,8 +212,7 @@ There are some known weaknesses, which are the same in the Fortran version:
   error is 8 % with 1600 beams instead of 400.
 - Cerveny beams (`R` and `C`) need `Beam->Nimage = 3` close to the bottom. (This was used
   for the table above. With the default of only one image, the errors are 10 % and 29 %.)
-  With the option `W` for the beam width (WKB), the field is wrong by 80 % or more even
-  without any reflections, and in Nx2D, it is not implemented (the field is zero).
+  The table is for the beam width option `M`. The errors are similar with `F`, `W` and `C`.
 
 ### OALIB MATLAB Tests
 
