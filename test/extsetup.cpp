@@ -236,6 +236,99 @@ static void TestRepeatedRuns(const std::string &runTypes)
     bhc::finalize(params, outputs);
 }
 
+/// The default boundaries are at the depths of the surface and the bottom, also if the
+/// user has changed these, but boundaries which the user has set up stay as they are
+template<bool O3D, bool R3D> static void TestDepth()
+{
+    const std::string name = "depth" + std::string(R3D ? "_3d" : O3D ? "_nx2d" : "");
+    const real top = 100, bottom = 3000;
+    auto base = [&](bhc::bhcParams<O3D> &params) {
+        BaseSetup(params);
+        Fill(params.Pos->Rz, 20, 200, 100);
+        params.ssp->z[0] = params.Bdry->Top.hs.Depth = top;
+        params.ssp->z[1] = params.Bdry->Bot.hs.Depth = bottom;
+        params.ssp->dirty                            = true;
+        params.Beam->deltas                          = 0; // automatic
+    };
+    auto flat = [](auto &boundary, real depth) {
+        for(int32_t i = 0; i < (O3D ? 4 : 2); ++i) {
+            const real x = i < (O3D ? 2 : 1) ? -100 : 100;
+            if constexpr(O3D) {
+                boundary.bd[i].x = bhc::vec3(x, i % 2 == 0 ? -100 : 100, depth);
+            } else {
+                boundary.bd[i].x = bhc::vec2(x, depth);
+            }
+        }
+        boundary.rangeInKm = true;
+    };
+    auto withBoundaries = [&](bhc::bhcParams<O3D> &params, real bottomDepth) {
+        base(params);
+        if constexpr(O3D) {
+            bhc::extsetup_altimetry(params, {2, 2});
+            bhc::extsetup_bathymetry(params, {2, 2}, 0);
+        } else {
+            bhc::extsetup_altimetry(params, 2);
+            bhc::extsetup_bathymetry(params, 2, 0);
+        }
+        flat(params.bdinfo->top, top);
+        flat(params.bdinfo->bot, bottomDepth);
+    };
+
+    Result res      = Run<O3D, R3D>(nullptr, base, name.c_str());
+    Result expected = Run<O3D, R3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            withBoundaries(params, bottom);
+            params.Beam->deltas = (bottom - top) / 10;
+        },
+        nullptr);
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
+    double diff            = Difference(res, expected);
+    Check(
+        diff < tolerance, name,
+        "same results as with boundaries at these depths (" + std::to_string(diff) + ")");
+    diff = Difference(res, Run<O3D, R3D>(name.c_str(), nullptr, nullptr));
+    Check(
+        diff < tolerance, name,
+        "same results from the environment file (" + std::to_string(diff) + ")");
+
+    Result shallow = Run<O3D, R3D>(
+        nullptr, [&](bhc::bhcParams<O3D> &params) { withBoundaries(params, 2500); },
+        nullptr);
+    Check(
+        std::isfinite(Difference(shallow, expected))
+            && Difference(shallow, expected) > 1e-3,
+        name, "does not move the bathymetry of the user");
+    // The points can also be changed without extsetup_bathymetry
+    Result direct = Run<O3D, R3D>(
+        nullptr,
+        [&](bhc::bhcParams<O3D> &params) {
+            base(params);
+            for(int32_t i = 0; i < (O3D ? 4 : 2); ++i) {
+                params.bdinfo->bot.bd[i].x[O3D ? 2 : 1] = 2500;
+            }
+        },
+        nullptr);
+    diff = Difference(shallow, direct);
+    Check(
+        diff < tolerance, name,
+        "does not move points changed by the user (" + std::to_string(diff) + ")");
+}
+
+/// The frequency is stored twice, but the user only has to set one of them
+static void TestFrequency()
+{
+    bhc::bhcParams<false> params;
+    bhc::bhcOutputs<false, false> outputs;
+    bhc::setup(GetInit(nullptr), params, outputs);
+    BaseSetup(params);
+    params.freqinfo->freq0 = 75;
+    bool ok                = bhc::run(params, outputs);
+    Check(
+        ok && params.freqinfo->freqVec[0] == 75, "frequency", "is written to the output");
+    bhc::finalize(params, outputs);
+}
+
 /// Values which are not valid must give an error, not a wrong result
 template<bool O3D> static void TestInvalid(
     const std::string &name, const std::string &message, const Setup<O3D> &setup)
@@ -510,6 +603,10 @@ int main()
         params.ssp->dirty        = true;
     });
 
+    TestDepth<false, false>();
+    TestDepth<true, true>();
+    TestDepth<true, false>();
+    TestFrequency();
     TestInvalidValues();
     TestBoundaryExtension();
     TestIrregularGrid();

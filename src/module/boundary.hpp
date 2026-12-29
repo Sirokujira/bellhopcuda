@@ -56,6 +56,7 @@ public:
     virtual void Default(bhcParams<O3D> &params) const override
     {
         BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);
+        DefaultDepth(params)          = BdryDepth(params);
 
         if constexpr(O3D) {
             bdinfotb->type[0] = 'R';
@@ -362,6 +363,7 @@ public:
         }
 
         CheckCounts(params);
+        MoveDefaultBdry(params);
 
         if constexpr(O3D) {
             if(bdinfotb->type[1] == 'L') {
@@ -571,6 +573,33 @@ public:
 private:
     constexpr static real NegTop = ISTOP ? RL(-1.0) : RL(1.0);
 
+    /// Depth which the default boundary has been set up for
+    real &DefaultDepth(bhcParams<O3D> &params) const
+    {
+        return GetInternal(params)->defaultBdryDepth[ISTOP ? 0 : 1];
+    }
+    /**
+     * If the user has changed the depth of the ocean, but has not set up the boundary,
+     * move the default boundary to the new depth. It is flat, so its tangents etc. stay
+     * the same.
+     */
+    void MoveDefaultBdry(bhcParams<O3D> &params) const
+    {
+        const real oldDepth = DefaultDepth(params), newDepth = BdryDepth(params);
+        if(IsFile(params) || oldDepth == newDepth) return;
+        BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);
+        int32_t n;
+        if constexpr(O3D) {
+            n = bdinfotb->NPts.x * bdinfotb->NPts.y;
+        } else {
+            n = bdinfotb->NPts;
+        }
+        for(int32_t i = 0; i < n; ++i) {
+            if(DEP(bdinfotb->bd[i].x) != oldDepth) return; // changed by the user
+        }
+        for(int32_t i = 0; i < n; ++i) DEP(bdinfotb->bd[i].x) = newDepth;
+        DefaultDepth(params) = newDepth;
+    }
     void CheckCounts(bhcParams<O3D> &params) const
     {
         const BdryInfoTopBot<O3D> *bdinfotb = GetBdryInfoTopBot(params);

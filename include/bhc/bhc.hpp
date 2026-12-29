@@ -256,7 +256,9 @@ extern template BHC_API void extsetup_brc<true>(bhcParams<true> &params, int32_t
  * - set params.ssp->NPts and fill in params->ssp.z[:], .alphaR, .betaR, .rho,
  *   .alphaI, and .betaI
  * - make sure the surface and bottom depths are set correctly as described
- *   above
+ *   above. The default surface and bottom are flat and move to these depths, unless
+ *   you have set up the altimetry or bathymetry. The rays still end at the depth
+ *   params.Beam->Box.y (2D) or .z (3D/Nx2D), which is 6000 m by default.
  * - set the dirty flag
  */
 extern BHC_API void extsetup_ssp_quad(bhcParams<false> &params, int32_t NPts, int32_t Nr);
