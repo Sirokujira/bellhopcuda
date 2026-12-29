@@ -36,8 +36,8 @@ UnderwaterTab / OceanEnvironment の「Bellhop (Gaussian beam)」に対応)。
 
 - push / PR ごとに Linux (gcc) / macOS (AppleClang) / Windows (MSVC + Ninja) で
   CPU ビルド + DickinsB サンプルのスモーク実行 (.shd 生成 + .prt 判定)
-- Linux / macOS では `test_roundtrip.sh` / `test_errors.sh` / `test/extsetup.cpp` /
-  `test/accuracy.cpp` (厳密解との比較) も実行。Linux では単精度版でも確認
+- どの OS でも `test/extsetup.cpp` / `test/accuracy.cpp` (厳密解との比較) を実行。
+  Linux / macOS では `test_roundtrip.sh` / `test_errors.sh` も実行。Linux では単精度版でも確認
 - Fortran 版 (BELLHOP / BELLHOP3D) との比較: `gen_tests.py` が生成する全テストを
   `BHC_MATCH_FORTRAN` でビルドして実行 ([doc/accuracy.md](doc/accuracy.md) 参照)
 - artifact (`bellhopcxx-linux-x64` / `bellhopcxx-macos-arm64` /
@@ -68,11 +68,9 @@ CMake 3.15 or newer. You may need to update your CMake installation.
 
 3D runs with Cartesian beams (types `G` and `B`) used to falsely identify rays as
 interacting with receivers, even at very large distances. This led to errors in all
-run types except ray runs. The main cause of this issue is fixed. Rays which travel
-sideways, relative to the direction from the source, can still contribute to
-receivers which are too far ahead or behind. Ray-centered beams (types `g` and `b`)
-are not affected, see [doc/accuracy.md](doc/accuracy.md). Both issues are also
-present in the original `BELLHOP3D` code.
+run types except ray runs. This issue is fixed, see
+[doc/accuracy.md](doc/accuracy.md). It is still present in the original `BELLHOP3D`
+code, and in builds with `BHC_MATCH_FORTRAN`.
 
 ## Compilation
 

@@ -732,6 +732,9 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Init_Influenc
         inflray.qOld = FL(1.0);
         inflray.ir   = 0;
     }
+#else
+    // For geometric Cartesian in 3D: normal of the plane at the start of the next step
+    if constexpr(R3D && CFG::infl::IsCartesian()) inflray.rayn1 = point0.t;
 #endif
 
     if constexpr(CFG::infl::IsCerveny() && CFG::infl::IsCartesian() && !R3D) {
@@ -1391,8 +1394,118 @@ HOST_DEVICE inline int32_t NextRangeTowards(int32_t ir, real rB, const Position 
     return ir;
 }
 
+#ifndef BHC_MATCH_FORTRAN
+/**
+ * Contributions of one step to all receivers, for geometric Cartesian beams in 3D.
+ *
+ * In 2D, a step influences the receivers with ranges between its start and end. Here,
+ * these are the receivers between two vertical planes through its start and end, which
+ * are perpendicular to the horizontal direction of the ray there. So each receiver near
+ * the ray belongs to one step, no matter in which direction the ray travels relative to
+ * the source.
+ *
+ * rayt, rayn1, rayn2: unit tangent and normals of this step
+ * L_max: maximum distance of the edge of the beam from the ray
+ */
+template<typename CFG, bool O3D> HOST_DEVICE inline void InfluenceGeoCartReceivers3D(
+    const rayPt<true> &point0, const rayPt<true> &point1, const vec3 &rayt, real rlen,
+    const vec3 &rayn1, const vec3 &rayn2, real L_max, const mat2x2 &dq, const cpx &dtau,
+    real RcvrDeclAngle, real RcvrAzimAngle, const InfluenceRayInfo<true> &inflray,
+    int32_t is, cpxf *uAllSources, const Position *Pos, const BeamStructure<O3D> *Beam,
+    EigenInfo *eigen, const ArrInfo *arrinfo)
+{
+    const vec2 rayt_h  = XYCOMP(rayt);
+    const real cosdecl = glm::length(rayt_h);
+    if(cosdecl == RL(0.0)) return; // exactly vertical, does not get to any receiver
+
+    // Horizontal normals of the planes
+    vec2 dA = XYCOMP(inflray.rayn1);
+    vec2 dB = XYCOMP(point1.t);
+    if(glm::dot(dA, dB) <= RL(0.0)) dA = dB = rayt_h; // turned back within this step
+    const vec2 dN(-rayt_h.y, rayt_h.x);
+    // Relative to the source, like the receivers
+    const real bA = glm::dot(XYCOMP(inflray.x) - XYCOMP(inflray.xs), dA);
+    const real bB = glm::dot(XYCOMP(point1.x) - XYCOMP(inflray.xs), dB);
+    const real bN = glm::dot(XYCOMP(point0.x) - XYCOMP(inflray.xs), dN);
+
+    // Depth limits of the beam
+    const real L_z  = L_max / cosdecl;
+    const real zmin = bhc::min(point0.x.z, point1.x.z) - L_z;
+    const real zmax = bhc::max(point0.x.z, point1.x.z) + L_z;
+    const bool own  = HasOwnDepths(Beam);
+    if(!own && (Pos->Rz[0] > zmax || Pos->Rz[Pos->NRz_per_range - 1] < zmin)) return;
+
+    // All receivers which this step may influence are in a circle around its middle. Most
+    // steps are not close to any receiver, so check this first.
+    const vec2 mid = RL(0.5) * (XYCOMP(point0.x) + XYCOMP(point1.x)) - XYCOMP(inflray.xs);
+    const real rmid    = glm::length(mid);
+    const auto extends = [&](const vec2 &d) { // beyond the step, if a plane is tilted
+        real c = glm::dot(d, rayt_h);
+        return c > RL(0.0) ? L_z * STD::abs(glm::dot(d, dN)) / c : REAL_MAX;
+    };
+    const real along = RL(0.5) * rlen * cosdecl + bhc::max(extends(dA), extends(dB))
+        + glm::length(XYCOMP(point0.x) - XYCOMP(inflray.x));
+    const real tol    = RL(1e-6) * Pos->Delta_r; // the exact check is below
+    const real radius = (along + L_z) * RL(1.0001) + tol;
+    const real rnear = rmid - radius, rfar = rmid + radius;
+    const int32_t ir0 = RToIR(rnear, Pos);
+    if((ir0 < 0 || Pos->Rr[ir0] < rnear)
+       && (ir0 + 1 >= Pos->NRr || Pos->Rr[ir0 + 1] > rfar))
+        return;
+
+    for(int32_t itheta = 0; itheta < Pos->Ntheta; ++itheta) {
+        const vec2 t_rcvr = Pos->t_rcvr[itheta];
+        // Does the line of receivers get to the circle?
+        if(STD::abs(t_rcvr.x * mid.y - t_rcvr.y * mid.x) > radius) continue;
+        if(glm::dot(t_rcvr, mid) < -radius) continue;
+        const real aA = glm::dot(t_rcvr, dA);
+        const real aB = glm::dot(t_rcvr, dB);
+        const real aN = glm::dot(t_rcvr, dN);
+
+        // Ranges between the planes, and not too far to the left or right of the ray
+        real rmin        = bhc::max(rnear, (real)Pos->Rr[0]);
+        real rmax        = bhc::min(rfar, (real)Pos->Rr[Pos->NRr - 1]);
+        const auto limit = [&](real a, real b) { // to a * r >= b
+            if(a > RL(0.0)) {
+                rmin = bhc::max(rmin, b / a - tol);
+            } else if(a < RL(0.0)) {
+                rmax = bhc::min(rmax, b / a + tol);
+            } else if(b > RL(0.0)) {
+                rmax = -REAL_MAX;
+            }
+        };
+        limit(aA, bA);
+        limit(-aB, -bB);
+        limit(aN, bN - L_max);
+        limit(-aN, -bN - L_max);
+        if(rmin > rmax) continue;
+
+        for(int32_t ir = bhc::max(RToIR(rmin, Pos), 0);
+            ir < Pos->NRr && Pos->Rr[ir] <= rmax; ++ir) {
+            const real r = Pos->Rr[ir];
+            if(!(aA * r >= bA && aB * r < bB)) continue;
+            vec3 x_rcvr;
+            SETXY(x_rcvr, XYCOMP(inflray.xs) + r * t_rcvr);
+            for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
+                x_rcvr.z = Pos->Rz[own ? ir : iz];
+                if(x_rcvr.z < zmin || x_rcvr.z > zmax) continue;
+                const vec3 x_rcvr_ray = x_rcvr - point0.x;
+                InfluenceGeoCore<CFG, O3D, true>(
+                    // proportional distance along ray; normal distances, with sign
+                    glm::dot(x_rcvr_ray, rayt) / rlen, glm::dot(x_rcvr_ray, rayn1),
+                    glm::dot(x_rcvr_ray, rayn2), dq, dtau, itheta, ir, iz, is, point0,
+                    point1, RcvrDeclAngle, RcvrAzimAngle, inflray, uAllSources, Pos, Beam,
+                    eigen, arrinfo);
+            }
+        }
+    }
+}
+#endif
+
 /**
  * Geometric, hat-shaped or Gaussian beams in Cartesian coordintes
+ *
+ * In 3D, the loop over the receivers is only for BHC_MATCH_FORTRAN, see above.
  *
  * uAllSources: complex pressure field
  */
@@ -1408,17 +1521,19 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
     if constexpr(R3D) {
         // LP: 3D updates rA even in the early return conditions below, so
         // it doesn't use inflray.x at all.
+#ifdef BHC_MATCH_FORTRAN
         rA = glm::length(XYCOMP(point0.x) - XYCOMP(inflray.xs));
         rB = glm::length(XYCOMP(point1.x) - XYCOMP(inflray.xs));
-#ifdef BHC_MATCH_FORTRAN
         // This also skips steps which pass the source, if it is in the middle.
         if(IsDuplicatePoint<R3D>(rB, rA, false)) {
             // printf("Skipping is %d bc dupl point 1\n", is);
             return true;
         }
-#endif
         // LP: This is silly logic, see comments in influence3D.f90
         if(is == 0) { inflray.ir = (rB > rA) ? 0 : Pos->NRr - 1; }
+#else
+        rA = rB = RL(0.0); // not used
+#endif
     } else {
         // LP: This is different from point0.x.x due to early return for duplicate points.
         rA = inflray.x.x;
@@ -1433,6 +1548,10 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
     // LP: 2D: and don't update rA (inflray.x) for next time
     if(IsSmallValue<R3D>(rlen, point1.x.x, false)) {
         // printf("Skipping is bc dupl point 2\n");
+#ifndef BHC_MATCH_FORTRAN
+        // After a reflection, the next step starts in the new direction
+        if constexpr(R3D) inflray.rayn1 = point1.t;
+#endif
         return true;
     }
     rayt /= rlen;
@@ -1498,147 +1617,118 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool Step_Influenc
         }
     }
 
-    // Receivers are assigned to the ray segments by their range from the source. In 3D,
-    // the ray may come closer to the source (inward) and then go away from it (outward).
-    // If the closest point is within this segment, do these two parts one after the
-    // other, and include all receivers which are closer to the source than this point,
-    // as the beam may be wide enough to reach them.
-    [[maybe_unused]] bool inward = false;
-    bool passing                 = false;
-    const real rEnd              = rB;
 #ifndef BHC_MATCH_FORTRAN
     if constexpr(R3D) {
-        inward  = glm::dot(XYCOMP(point0.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) < RL(0.0);
-        passing = inward
-            && glm::dot(XYCOMP(point1.x) - XYCOMP(inflray.xs), XYCOMP(rayt)) > RL(0.0);
-        if(passing) rB = RL(0.0);
-    }
+        InfluenceGeoCartReceivers3D<CFG, O3D>(
+            point0, point1, rayt, rlen, rayn1, rayn2, inflray.BeamWindow * L_diag, dq,
+            dtau, RcvrDeclAngle, RcvrAzimAngle, inflray, is, uAllSources, Pos, Beam,
+            eigen, arrinfo);
+        inflray.rayn1 = point1.t;
+    } else // the loop below
 #endif
+        // compute beam influence for this segment of the ray
+        while(true) {
+            // is Rr[ir] contained in [rA, rB)? Then compute beam influence
+            // LP: Because of the new setup and always incrementing regardless of
+            // which direction the ray goes, we only have to check this side.
+            if(Pos->Rr[inflray.ir] >= bhc::min(rA, rB)
+               && Pos->Rr[inflray.ir] < bhc::max(rA, rB)) {
+                [[maybe_unused]] int32_t itheta = -1;
+                do {
+                    VEC23<R3D> x_rcvr;
 
-    // compute beam influence for this segment of the ray
-    while(true) {
-        // is Rr[ir] contained in [rA, rB)? Then compute beam influence
-        // LP: Because of the new setup and always incrementing regardless of
-        // which direction the ray goes, we only have to check this side.
-        if(Pos->Rr[inflray.ir] >= bhc::min(rA, rB)
-           && Pos->Rr[inflray.ir] < bhc::max(rA, rB)) {
-            [[maybe_unused]] int32_t itheta = -1;
-            do {
-                VEC23<R3D> x_rcvr;
-
-                ++itheta;
-                if constexpr(R3D) {
-                    // LP: Loop logic
-                    if(itheta >= Pos->Ntheta) break;
-
-                    vec2 t_rcvr = Pos->t_rcvr[itheta];
-                    SETXY(
-                        x_rcvr, XYCOMP(inflray.xs) + (real)Pos->Rr[inflray.ir] * t_rcvr);
-                    // normal distance from rcvr to ray segment
-                    real m_prime = STD::abs(
-                        glm::dot(XYCOMP(x_rcvr) - XYCOMP(x_ray), vec2(-rayt.y, rayt.x)));
-                    // LP: Commented out in Gaussian
-                    if(IsHatGeomInfl(Beam) && m_prime > inflray.BeamWindow * L_diag) {
-                        // printf("Skip theta b/c m_prime %g > L_diag %g\n", m_prime,
-                        // L_diag);
-                        continue;
-                    }
-
-                    // The set of possible receivers is a ring
-                    // However, extrapolating the beam backwards produces contributions
-                    // with s negative and large We do not want to accept these
-                    // contributions--- they have the proper range but are 180 degrees
-                    // away from this segment of the ray
-#ifdef BHC_MATCH_FORTRAN
-                    // LP: This s value is not reused below
-                    // vector to rcvr dotted into vector to ray point
-                    // This is always zero in the first step, so there these contributions
-                    // are accepted. In general, they are not 180 degrees away: the line
-                    // through the segment crosses the ring before and after the point
-                    // closest to the source.
-                    real s = glm::dot(
-                        XYCOMP(x_rcvr) - XYCOMP(inflray.xs),
-                        XYCOMP(x_ray) - XYCOMP(inflray.xs));
-                    if(s < RL(0.0)) {
-                        // printf("Skip theta b/c s\n");
-                        continue;
-                    }
-#else
-                    // In general, they are not 180 degrees away: the line through the
-                    // segment crosses the ring before and after the point closest to the
-                    // source. Only accept those on the same side as the segment.
-                    real s = glm::dot(XYCOMP(x_rcvr) - XYCOMP(inflray.xs), XYCOMP(rayt));
-                    if((s < RL(0.0)) != inward) {
-                        // printf("Skip theta b/c s\n");
-                        continue;
-                    }
-#endif
-
-                    // calculate z-limits for the beam (could be pre-cacluated for each
-                    // itheta)
-                    // normal to the vertical receiver plane
-                    vec2 e_theta = vec2(-t_rcvr.y, t_rcvr.x);
-                    // normal to the ray in the vertical receiver plane
-                    real n_ray_z = rayt.x * e_theta.y - rayt.y * e_theta.x;
-
-                    if(STD::abs(n_ray_z) < RL(1e-9)) {
-                        // printf("Skip theta b/c L_z divide by zero %g\n", n_ray_z);
-                        continue; // avoid divide by zero
-                    }
-                    real L_z = inflray.BeamWindow * L_diag / STD::abs(n_ray_z);
-                    // min depth of ray segment
-                    zmin = bhc::min(point0.x.z, point1.x.z) - L_z;
-                    // max depth of ray segment
-                    zmax = bhc::max(point0.x.z, point1.x.z) + L_z;
-
-                    // if(inflray.ir == 7 && itheta == 59){
-                    //     printf("step ir itheta %d %d %d\n", is, inflray.ir, itheta);
-                    // }
-                } else {
-                    x_rcvr.x = Pos->Rr[inflray.ir];
-                }
-
-                for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
-                    // irregular or rectilinear grid
-                    const bool ownDepths = R3D ? HasOwnDepths(Beam)
-                                               : IsIrregularGrid(Beam);
-                    DEP(x_rcvr)          = Pos->Rz[ownDepths ? inflray.ir : iz];
-                    if(DEP(x_rcvr) < zmin || DEP(x_rcvr) > zmax) continue;
-
-                    VEC23<R3D> x_rcvr_ray = x_rcvr - x_ray;
-
-                    // linear interpolation of q's.
-                    // proportional distance along ray
-                    real s = glm::dot(x_rcvr_ray, rayt) / rlen;
-                    // normal distance to ray, with sign
-                    real n1 = glm::dot(x_rcvr_ray, rayn1);
-                    real n2 = NAN;
+                    ++itheta;
                     if constexpr(R3D) {
-                        // normal distance to ray, with sign
-                        n2 = glm::dot(x_rcvr_ray, rayn2);
-                    }
-                    InfluenceGeoCore<CFG, O3D, R3D>(
-                        s, n1, n2, dq, dtau, itheta, inflray.ir, iz, is, point0, point1,
-                        RcvrDeclAngle, RcvrAzimAngle, inflray, uAllSources, Pos, Beam,
-                        eigen, arrinfo);
-                }
-            } while(R3D);
-        }
+                        // LP: Loop logic
+                        if(itheta >= Pos->Ntheta) break;
 
-        // receiver not bracketed; bump receiver index, inflray.ir, towards rB
-        int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
-        if(ir >= 0) {
+                        vec2 t_rcvr = Pos->t_rcvr[itheta];
+                        SETXY(
+                            x_rcvr,
+                            XYCOMP(inflray.xs) + (real)Pos->Rr[inflray.ir] * t_rcvr);
+                        // normal distance from rcvr to ray segment
+                        real m_prime = STD::abs(glm::dot(
+                            XYCOMP(x_rcvr) - XYCOMP(x_ray), vec2(-rayt.y, rayt.x)));
+                        // LP: Commented out in Gaussian
+                        if(IsHatGeomInfl(Beam) && m_prime > inflray.BeamWindow * L_diag) {
+                            // printf("Skip theta b/c m_prime %g > L_diag %g\n", m_prime,
+                            // L_diag);
+                            continue;
+                        }
+
+                        // The set of possible receivers is a ring
+                        // However, extrapolating the beam backwards produces
+                        // contributions with s negative and large We do not want to
+                        // accept these contributions--- they have the proper range but
+                        // are 180 degrees away from this segment of the ray LP: This s
+                        // value is not reused below vector to rcvr dotted into vector to
+                        // ray point This is always zero in the first step, so there these
+                        // contributions are accepted. In general, they are not 180
+                        // degrees away: the line through the segment crosses the ring
+                        // before and after the point closest to the source.
+                        real s = glm::dot(
+                            XYCOMP(x_rcvr) - XYCOMP(inflray.xs),
+                            XYCOMP(x_ray) - XYCOMP(inflray.xs));
+                        if(s < RL(0.0)) {
+                            // printf("Skip theta b/c s\n");
+                            continue;
+                        }
+
+                        // calculate z-limits for the beam (could be pre-cacluated for
+                        // each itheta) normal to the vertical receiver plane
+                        vec2 e_theta = vec2(-t_rcvr.y, t_rcvr.x);
+                        // normal to the ray in the vertical receiver plane
+                        real n_ray_z = rayt.x * e_theta.y - rayt.y * e_theta.x;
+
+                        if(STD::abs(n_ray_z) < RL(1e-9)) {
+                            // printf("Skip theta b/c L_z divide by zero %g\n", n_ray_z);
+                            continue; // avoid divide by zero
+                        }
+                        real L_z = inflray.BeamWindow * L_diag / STD::abs(n_ray_z);
+                        // min depth of ray segment
+                        zmin = bhc::min(point0.x.z, point1.x.z) - L_z;
+                        // max depth of ray segment
+                        zmax = bhc::max(point0.x.z, point1.x.z) + L_z;
+
+                        // if(inflray.ir == 7 && itheta == 59){
+                        //     printf("step ir itheta %d %d %d\n", is, inflray.ir,
+                        //     itheta);
+                        // }
+                    } else {
+                        x_rcvr.x = Pos->Rr[inflray.ir];
+                    }
+
+                    for(int32_t iz = 0; iz < Pos->NRz_per_range; ++iz) {
+                        // irregular or rectilinear grid
+                        const bool ownDepths = !R3D && IsIrregularGrid(Beam);
+                        DEP(x_rcvr)          = Pos->Rz[ownDepths ? inflray.ir : iz];
+                        if(DEP(x_rcvr) < zmin || DEP(x_rcvr) > zmax) continue;
+
+                        VEC23<R3D> x_rcvr_ray = x_rcvr - x_ray;
+
+                        // linear interpolation of q's.
+                        // proportional distance along ray
+                        real s = glm::dot(x_rcvr_ray, rayt) / rlen;
+                        // normal distance to ray, with sign
+                        real n1 = glm::dot(x_rcvr_ray, rayn1);
+                        real n2 = NAN;
+                        if constexpr(R3D) {
+                            // normal distance to ray, with sign
+                            n2 = glm::dot(x_rcvr_ray, rayn2);
+                        }
+                        InfluenceGeoCore<CFG, O3D, R3D>(
+                            s, n1, n2, dq, dtau, itheta, inflray.ir, iz, is, point0,
+                            point1, RcvrDeclAngle, RcvrAzimAngle, inflray, uAllSources,
+                            Pos, Beam, eigen, arrinfo);
+                    }
+                } while(R3D);
+            }
+
+            // receiver not bracketed; bump receiver index, inflray.ir, towards rB
+            int32_t ir = NextRangeTowards(inflray.ir, rB, Pos);
+            if(ir < 0) break; // go to next step on ray
             inflray.ir = ir;
-        } else if(passing) {
-            // Same receivers again, but on the other side of the closest point
-            passing = false;
-            inward  = false;
-            rA      = RL(0.0);
-            rB      = rEnd;
-        } else {
-            break; // go to next step on ray
         }
-    }
 
     inflray.x = point1.x;
     return true;
