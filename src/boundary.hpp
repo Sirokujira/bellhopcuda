@@ -177,7 +177,11 @@ template<bool O3D> HOST_DEVICE inline void GetBdrySeg(
         //     temp.x, temp.y, tri_n.x, tri_n.y, over_diag_amount);
         if(!isInit && bds.td.justSteppedTo) {
             bds.td.side = bds.td.outgoingSide;
+#ifdef BHC_MATCH_FORTRAN
         } else if(!isInit && bds.td.onEdge) {
+#else
+        } else if(bds.td.onEdge) { // also if the source is on the edge
+#endif
             bds.td.side = glm::dot(XYCOMP(t), tri_n) >= RL(0.0);
         } else {
             bds.td.side = over_diag_amount >= RL(0.0);

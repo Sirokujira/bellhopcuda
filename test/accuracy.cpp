@@ -495,6 +495,156 @@ static void TestWedge3D(char type, double tolerance)
         });
 }
 
+/// Several sources, only for 3D and Nx2D
+struct Sources {
+    std::vector<double> x, y, z;
+};
+
+static void SetSources(bhc::bhcParams<true> &params, const Sources &s)
+{
+    extsetup_sxsy(params, (int32_t)s.x.size(), (int32_t)s.y.size());
+    Copy(s.x, params.Pos->Sx);
+    Copy(s.y, params.Pos->Sy);
+    params.Pos->SxSyInKm = false;
+    extsetup_sz(params, (int32_t)s.z.size());
+    Copy(s.z, params.Pos->Sz);
+}
+
+/// Sources at different distances from the apex of the wedge. The receivers are relative
+/// to the source.
+static void TestWedgeSources(char type, double tolerance)
+{
+    const double apex = -1500, end = 8500;
+    const Sources sources{{-400, 700}, {-500, 0, 300}, {150, 250}};
+    Case c{50, 0, Range(50, 50, 40), Range(-150, 60, 6), {100, 200}};
+    Result res = Run<true, true>(
+        nullptr,
+        [&](bhc::bhcParams<true> &params) {
+            SetPositions(params, c);
+            SetSources(params, sources);
+            SetBeams(params, type, 121, 88, 181, 180, 5000);
+            params.Bdry->Bot.hs.bc = 'V';
+            SetBathymetry<true>(params, {-end, end}, {apex, end}, [&](double, double y) {
+                return (y - apex) * WedgeTan;
+            });
+        },
+        nullptr);
+    double error = 0; // the largest one of all sources
+    size_t i     = 0;
+    for(double sz : sources.z) {
+        for(size_t isx = 0; isx < sources.x.size(); ++isx) {
+            for(double sy : sources.y) {
+                std::vector<Image> images = WedgeImages(sz, sy - apex, {0, -1, 0});
+                double diff = 0, sum = 0;
+                for(double bearing : c.bearings) {
+                    for(double z : c.depths) {
+                        for(double r : c.ranges) {
+                            Vec
+                                x{r * std::cos(bearing * DegToRad),
+                                  r * std::sin(bearing * DegToRad), z};
+                            bhc::cpxf f = res.ok ? res.field[i++] : bhc::cpxf(NAN);
+                            if(z >= (sy + x.y - apex) * WedgeTan) continue;
+                            Cpx exact = ExactField(images, x, c.freq);
+                            diff += std::norm(Cpx(f.real(), f.imag()) - exact);
+                            sum += std::norm(exact);
+                        }
+                    }
+                }
+                double e = std::sqrt(diff / sum);
+                if(!(e <= error)) error = e; // also if it is NaN
+            }
+        }
+    }
+    if(Single) tolerance += 0.015;
+    char what[100];
+    std::snprintf(
+        what, sizeof(what), "error %.2f%%, allowed %.2f%%", 100 * error, 100 * tolerance);
+    Check(error <= tolerance, Name<true, true>("wedge, 12 sources", type), what);
+}
+
+/// The results for several sources must be the same as if there is only one at a time
+template<bool R3D> static void TestSources(char type)
+{
+    const Sources sources{{-1400, 800, 2300}, {-700, 1200}, {500, 1600}};
+    Case c{50, 0, Range(500, 500, 12), {10, 130, 200}, {500, 1500, 3000}};
+    auto run = [&](const Sources &s) {
+        return Run<true, R3D>(
+            nullptr,
+            [&](bhc::bhcParams<true> &params) {
+                SetPositions(params, c);
+                SetSources(params, s);
+                SetBeams(params, type, 61, 70, 25, 180, 11000);
+                // Less rough for Cerveny beams, see TestReceivers
+                const double height       = std::strchr("CR", type) == nullptr ? 300 : 20;
+                std::vector<double> nodes = Range(-13500, 1500, 19);
+                SetBathymetry<true>(params, nodes, nodes, [=](double x, double y) {
+                    return 4500 + height * std::sin(x / 2000 + y / 3000);
+                });
+                // The sound speed also depends on the position
+                const std::vector<double> x{-14000, -3000, 1000, 5000, 14000};
+                const std::vector<double> y{-14000, -1000, 2000, 14000};
+                const std::vector<double> z{0, 1500, 2500, Depth};
+                bhc::extsetup_ssp_hexahedral(
+                    params, (int32_t)x.size(), (int32_t)y.size(), (int32_t)z.size());
+                Copy(x, params.ssp->Seg.x);
+                Copy(y, params.ssp->Seg.y);
+                Copy(z, params.ssp->Seg.z);
+                for(size_t i = 0; i < x.size() * y.size() * z.size(); ++i) {
+                    params.ssp->cMat[i] = (real)(SoundSpeed + 10 * std::sin(1.7 * i));
+                }
+                params.ssp->rangeInKm     = false;
+                params.ssp->dirty         = true;
+                params.Bdry->Bot.hs.Depth = (real)Depth;
+            },
+            nullptr);
+    };
+    Result all = run(sources), single;
+    single.ok  = all.ok;
+    for(double z : sources.z) {
+        for(double x : sources.x) {
+            for(double y : sources.y) {
+                Result res = run({{x}, {y}, {z}});
+                single.ok  = single.ok && res.ok;
+                single.field
+                    .insert(single.field.end(), res.field.begin(), res.field.end());
+            }
+        }
+    }
+    CheckSame(Name<true, R3D>("sources", type), single, all, 1e-6);
+}
+
+/// The source is above the diagonal of a cell of the bathymetry, which is the edge
+/// between two triangles. The bottom is a valley along this diagonal, so the field must
+/// be the same on both sides.
+template<bool R3D> static void TestSourceAboveEdge(char type)
+{
+    for(double position : {0, 1000}) { // at a node, and inside a cell
+        Case c{50, 900, Range(500, 500, 12), {20, 70, 200, 250}, {200, 500, 800}};
+        Result a = Run<true, R3D>(
+            nullptr,
+            [&](bhc::bhcParams<true> &params) {
+                SetPositions(params, c);
+                SetSources(params, {{position}, {position}, {c.sourceDepth}});
+                // No beams exactly along the edges, see TestSwappedXY
+                SetBeams(params, type, 201, 70, 72, 177.5, 11000);
+                const std::vector<double> nodes = Range(-12000, 3000, 9);
+                SetBathymetry<true>(params, nodes, nodes, [](double x, double y) {
+                    return 1000 + 0.1 * std::abs(x - y);
+                });
+            },
+            nullptr);
+        Result b       = a; // swap the bearings
+        const size_t n = c.ranges.size() * c.depths.size();
+        for(size_t i = 0; i < b.field.size(); i += 2 * n) {
+            std::rotate(&b.field[i], &b.field[i + n], b.field.data() + i + 2 * n);
+        }
+        CheckSame(
+            Name<true, R3D>("source above edge", type)
+                + (position == 0 ? ", node" : ", cell"),
+            a, b, 1e-4);
+    }
+}
+
 struct Solid {
     const char *name;
     double cp, cs;                     // speeds of the compressional and shear waves
@@ -1357,6 +1507,8 @@ int main()
     TestWedge3D('g', 0.045);
     TestWedge3D('b', 0.05);
 
+    TestWedgeSources('G', 0.08);
+    TestWedgeSources('g', 0.06);
     TestIncoherent<false, false>('G', 0.035);
     TestIncoherent<false, false>('B', 0.055);
     TestIncoherent<false, false>('g', 0.002);
@@ -1448,12 +1600,17 @@ int main()
         }
     }
     for(char type : {'G', 'B', 'g', 'b'}) {
+        TestSources<false>(type);
+        TestSources<true>(type);
+        TestSourceAboveEdge<false>(type);
+        TestSourceAboveEdge<true>(type);
         TestSwappedXY<false>(type);
         TestSwappedXY<true>(type);
         TestPlaneCurvilinear<false, false>(type);
         TestPlaneCurvilinear<true, false>(type);
         TestPlaneCurvilinear<true, true>(type);
     }
+    for(char type : {'C', 'R', 'S'}) TestSources<false>(type);
     TestParabola<false, false>();
     TestParabola<true, false>();
     TestParabola<true, true>();

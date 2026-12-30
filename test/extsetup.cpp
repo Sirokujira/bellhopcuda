@@ -353,6 +353,16 @@ static void TestInvalidValues()
     using P2       = bhc::bhcParams<false>;
     using P3       = bhc::bhcParams<true>;
 
+    TestInvalid<true>("number of rays", "Too many rays", [&](P3 &params) {
+        const int32_t n = 2000;
+        bhc::extsetup_sxsy(params, n, n);
+        Fill(params.Pos->Sx, n, 0, 1);
+        Fill(params.Pos->Sy, n, 0, 1);
+        bhc::extsetup_rayelevations(params, 101);
+        Fill(params.Angles->alpha.angles, 101, -50, 1);
+        bhc::extsetup_raybearings(params, 11);
+        Fill(params.Angles->beta.angles, 11, 0, 1);
+    });
     // Also if there is only one value, so the order can't be wrong
     TestInvalid<false>("elevation angle", "RayAnglesElevation = ", [&](P2 &params) {
         bhc::extsetup_rayelevations(params, 1);
