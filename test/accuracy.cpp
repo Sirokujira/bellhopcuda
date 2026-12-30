@@ -1029,6 +1029,87 @@ template<bool O3D, bool R3D> static void TestParabola()
     Check(rms <= 0.12, name, what);
 }
 
+/// Rays which hit the segments of a circular bottom at angles smaller than those between
+/// the segments and the interpolated tangents. They must neither leave the ocean nor be
+/// lost. As the center is at x = 0, the grazing angle with the circle never changes.
+template<bool O3D, bool R3D> static void TestSmallGrazingAngles(bool hill, bool top)
+{
+    const double radius = 10000, spacing = 100, boxX = 8000;
+    const double source = hill ? 3000 : 5000, center = hill ? 14000 : 0;
+    auto depth = [=](double x) {
+        double z = std::sqrt(radius * radius - x * x);
+        return hill ? center - z : z;
+    };
+    const double total = 15000; // turned upside down for the top
+
+    int32_t reflections = 0, lost = 0, outside = 0;
+    double error = 0;
+    for(int32_t i = 0; i < 20; ++i) {
+        const double grazing = (0.02 + 0.03 * i) * DegToRad;
+        double z0 = source, alpha = 0;
+        if(hill) {
+            alpha = std::acos(radius * std::cos(grazing) / (center - z0));
+        } else {
+            z0 = radius * std::cos(grazing);
+        }
+        auto setup = [&](bhc::bhcParams<O3D> &params) {
+            params.ssp->NPts = 2;
+            for(int32_t iz = 0; iz < 2; ++iz) {
+                params.ssp->z[iz]      = (real)(iz * total);
+                params.ssp->alphaR[iz] = 1500;
+                params.ssp->betaR[iz] = params.ssp->alphaI[iz] = params.ssp->betaI[iz]
+                    = 0;
+                params.ssp->rho[iz] = 1;
+            }
+            params.ssp->dirty         = true;
+            params.Bdry->Bot.hs.Depth = (real)total;
+            params.Bdry->Bot.hs.bc    = 'R';
+            params.Pos->Sz[0]         = (real)(top ? total - z0 : z0);
+            params.Beam->Box.x        = (real)boxX;
+            params.Beam->deltas       = 50;
+            SetBoundary<O3D>(
+                params, top, Range(-9000, spacing, 181), {-9000, 9000},
+                [&](double x, double) { return top ? total - depth(x) : depth(x); });
+            (top ? params.bdinfo->top : params.bdinfo->bot).type[0] = 'C';
+        };
+        std::vector<RayPoint> ray = TraceRay<O3D, R3D>(setup, top ? -alpha : alpha, 0);
+        if(ray.empty()) {
+            ++lost;
+            continue;
+        }
+        for(const RayPoint &pt : ray) {
+            // Depth of the segment at x
+            double x0 = std::floor(pt.x.x / spacing) * spacing;
+            double s  = (pt.x.x - x0) / spacing;
+            double zb = (1 - s) * depth(x0) + s * depth(x0 + spacing);
+            double z  = top ? total - pt.x.z : pt.x.z;
+            if(z > zb + (Single ? 0.1 : 1e-3)) ++outside;
+        }
+        const RayPoint &end = ray.back();
+        if(end.x.x < boxX - 1) ++lost;
+        if(end.reflections > 0) {
+            double z  = (top ? total - end.x.z : end.x.z) - center;
+            double tz = top ? -end.t.z : end.t.z;
+            double d  = std::min(std::abs(end.x.x * tz - z * end.t.x) / radius, 1.0);
+            error     = std::max(error, std::abs(std::acos(d) - grazing) / DegToRad);
+        }
+        reflections += end.reflections;
+    }
+    const std::string name = Name<O3D, R3D>("small grazing angles", hill ? 'H' : 'B')
+        + (top ? ", top" : "");
+    char what[150];
+    std::snprintf(
+        what, sizeof(what),
+        "%d reflections, %d rays lost, %d points outside, error %.2f degrees, allowed "
+        "1.00 degrees",
+        reflections, lost, outside, error);
+    // In single precision, a ray which is almost parallel to a segment can be on the
+    // wrong side of it due to rounding, also if the boundary is not curvilinear
+    const int32_t allowedLost = Single ? 2 : 0;
+    Check(
+        reflections > 0 && lost <= allowedLost && outside == 0 && error <= 1, name, what);
+}
+
 /// The ray is reflected several times by slopes which are not in its direction. In Nx2D,
 /// it comes back to the source.
 template<bool O3D, bool R3D> static void TestNeighborRays()
@@ -1294,6 +1375,13 @@ int main()
     TestNeighborRays<false, false>();
     TestNeighborRays<true, false>();
     TestNeighborRays<true, true>();
+    for(bool hill : {false, true}) {
+        for(bool top : {false, true}) {
+            TestSmallGrazingAngles<false, false>(hill, top);
+            TestSmallGrazingAngles<true, false>(hill, top);
+            TestSmallGrazingAngles<true, true>(hill, top);
+        }
+    }
 
     return Finish();
 }
