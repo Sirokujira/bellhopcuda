@@ -79,7 +79,7 @@ public:
     }
     virtual void Validate(bhcParams<O3D> &params) const override
     {
-        if(params.Pos->NSx * params.Pos->NSy * params.Pos->NSz <= 0) {
+        if(params.Pos->NSx <= 0 || params.Pos->NSy <= 0 || params.Pos->NSz <= 0) {
             EXTERR(
                 "Invalid number of sources: %d x %d y %d z", params.Pos->NSx,
                 params.Pos->NSy, params.Pos->NSz);

@@ -16,6 +16,7 @@ PARTICULAR PURPOSE. See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program. If not, see <https://www.gnu.org/licenses/>.
 */
+#include <limits>
 #include "common_setup.hpp"
 
 #include "module/paramsmodule.hpp"
@@ -390,6 +391,25 @@ template<bool O3D, bool R3D> inline void FreeOutputs(
     for(auto *m : modes.list()) m->Finalize(params, outputs);
 }
 
+/**
+ * The rays are numbered with 32-bit integers. Each thread also gets one number after the
+ * last ray.
+ */
+template<bool O3D> static void ValidateNumRays(const bhcParams<O3D> &params)
+{
+    const Position *Pos = params.Pos;
+    double rays         = Pos->NSz;
+    if(params.Angles->alpha.iSingle == 0) rays *= params.Angles->alpha.n;
+    if constexpr(O3D) {
+        if(params.Angles->beta.iSingle == 0) rays *= params.Angles->beta.n;
+        rays *= Pos->NSx;
+        rays *= Pos->NSy;
+    }
+    if(rays > std::numeric_limits<int32_t>::max() - GetInternal(params)->numThreads) {
+        EXTERR("Too many rays (%g sources and beams), divide the run into parts", rays);
+    }
+}
+
 template<bool O3D, bool R3D> bool run(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
@@ -399,6 +419,7 @@ template<bool O3D, bool R3D> bool run(
         sw.tick();
         module::ModulesList<O3D> modules;
         for(auto *m : modules.list()) m->Validate(params);
+        ValidateNumRays(params);
         for(auto *m : modules.list()) m->Preprocess(params);
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
         FreeOutputs(params, outputs);

@@ -83,7 +83,7 @@ template<typename REAL> static void Fill(REAL *arr, int32_t n, real first, real 
 
 struct Result {
     bool ok = false;
-    std::vector<bhc::cpxf> field; // [source depth][bearing][receiver depth][range]
+    std::vector<bhc::cpxf> field; // [source z][source x][source y][bearing][depth][range]
 };
 
 template<bool O3D, bool R3D> static Result Run(
@@ -97,7 +97,8 @@ template<bool O3D, bool R3D> static Result Run(
     res.ok = bhc::run(params, outputs);
     if(res.ok) {
         const bhc::Position *Pos = params.Pos;
-        size_t n = (size_t)Pos->NSz * Pos->Ntheta * Pos->NRz_per_range * Pos->NRr;
+        size_t n                 = (size_t)Pos->NSz * Pos->NSx * Pos->NSy * Pos->Ntheta
+            * Pos->NRz_per_range * Pos->NRr;
         // There is no field if this is a ray trace run
         if(outputs.uAllSources != nullptr) {
             res.field.assign(outputs.uAllSources, outputs.uAllSources + n);

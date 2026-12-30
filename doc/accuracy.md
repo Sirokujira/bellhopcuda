@@ -167,6 +167,11 @@ differ from our Fortran version:
   they are slightly outside, or exactly at the boundary, due to rounding. In single
   precision (`BHC_USE_FLOATS`), this could affect more than 10 % of the rays within about
   a degree of a boundary which they follow over many reflections.
+- In 3D and Nx2D, each cell of the surface and bottom consists of two triangles. If the
+  source is exactly above or below the edge between them (the diagonal of the cell,
+  including its ends, which are nodes), our Fortran version uses the same triangle for all
+  rays until the end of their first step, also for those which travel to the other side. We
+  use the triangle on the side to which the ray travels.
 - The size and shape of the beams match the distances between neighboring rays. (The
   paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
   these errors when rays are reflected, or the gradient of the sound speed changes:
