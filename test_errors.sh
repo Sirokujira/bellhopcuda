@@ -79,6 +79,8 @@ bad MunkB_OneBeam env 43 "nan nan /" -2 "RayAnglesElevation = nan is invalid"
 bad MunkB_OneBeam env 43 "$(seq 99 -2 1 | sed 's/$/ nan/' | tr '\n' ' ')" -2 "RayAnglesElevation = nan"
 bad MunkB_OneBeam env 44 "-100 5500 101" -2 "deltas = -100 is invalid"
 bad MunkB_OneBeam env 7 "200 0 /" -2 "Sound speed = 0 is invalid"
+bad MunkB_OneBeam env 7 "200 1530.29 0 1 -0.1 /" -2 "alphaI = -0.1 must not be negative"
+bad test_trc trc 2 "0 -1 0 90 -1 0" -2 "Reflection coefficient = -1 must not be negative"
 
 # Output files which can't be opened, or can't be written to because the disk is full
 for t in ray:R shd:C arr:A arr:a; do

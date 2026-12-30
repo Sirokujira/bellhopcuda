@@ -151,8 +151,25 @@ public:
 
         switch(params.ssp->AttenUnit[1]) {
         case 'T': break;
-        case 'F': break;
-        case 'B': CheckNBioLayers(params); break;
+        case 'F': {
+            const AttenInfo *atten = params.atten;
+            CheckFinite(params, "Attenuation: Temperature", atten->t);
+            CheckNotNegative(params, "Attenuation: Salinity", atten->Salinity);
+            CheckFinite(params, "Attenuation: pH", atten->pH);
+            CheckFinite(params, "Attenuation: Depth z_bar", atten->z_bar);
+            break;
+        }
+        case 'B':
+            CheckNBioLayers(params);
+            for(int32_t i = 0; i < params.atten->NBioLayers; ++i) {
+                const auto &bio = params.atten->bio[i];
+                CheckFinite(params, "Biological layer: Top depth", bio.z1);
+                CheckFinite(params, "Biological layer: Bottom depth", bio.z2);
+                CheckFinite(params, "Biological layer: Resonance frequency", bio.f0);
+                CheckFinite(params, "Biological layer: Q", bio.q);
+                CheckNotNegative(params, "Biological layer: a0", bio.a0);
+            }
+            break;
         case ' ': break;
         default: EXTERR("ReadEnvironment: Unknown top option letter in fourth position");
         }

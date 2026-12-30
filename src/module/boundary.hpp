@@ -376,7 +376,7 @@ public:
                     }
                 }
                 for(int32_t i = 0; i < bdinfotb->NBotProvinces; ++i) {
-                    CheckHalfspace(params, bdinfotb->BotProv[i]);
+                    CheckHalfspace(params, bdinfotb->BotProv[i], IsHalfspace(params));
                 }
             }
 
@@ -415,7 +415,8 @@ public:
 
             for(int32_t ii = 0; ii < bdinfotb->NPts; ++ii) {
                 CheckFinite(params, s_AltimetryBathymetry, bdinfotb->bd[ii].x[1]);
-                if(bdinfotb->type[1] == 'L') CheckHalfspace(params, bdinfotb->bd[ii].hs);
+                if(bdinfotb->type[1] == 'L')
+                    CheckHalfspace(params, bdinfotb->bd[ii].hs, IsHalfspace(params));
                 if(-NegTop * bdinfotb->bd[ii].x[1] < -NegTop * BdryDepth(params)) {
                     EXTERR(
                         "BELLHOP:Read%s: %s %s point in the sound speed profile",
@@ -622,6 +623,12 @@ private:
     {
         char flag = GetModeFlag(params);
         return flag == '~' || flag == '*';
+    }
+    /// Whether the material properties are used, if there are any for each node
+    bool IsHalfspace(bhcParams<O3D> &params) const
+    {
+        const char bc = ISTOP ? params.Bdry->Top.hs.bc : params.Bdry->Bot.hs.bc;
+        return bc == 'A' || bc == 'G';
     }
     real BdryDepth(bhcParams<O3D> &params) const
     {

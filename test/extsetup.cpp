@@ -23,11 +23,13 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 // Also checks that errors during the run are returned, not thrown in another thread.
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <thread>
+#include <utility>
 
 #include "testlib.hpp"
 
@@ -430,6 +432,78 @@ static void TestInvalidValues()
         params.Bdry->Bot.hs.alphaR = nan;
         params.Bdry->Bot.hs.rho    = 1.5;
     });
+    for(real alphaI : {(real)-0.1, inf}) {
+        TestInvalid<true>("attenuation", "alphaI = ", [&](P3 &params) {
+            params.ssp->alphaI[0] = alphaI;
+            params.ssp->dirty     = true;
+        });
+    }
+    TestInvalid<false>("density", "rho = ", [&](P2 &params) {
+        params.ssp->rho[0] = -1;
+        params.ssp->dirty  = true;
+    });
+    TestInvalid<false>("temperature", "Temperature = ", [&](P2 &params) {
+        params.ssp->AttenUnit[1] = 'F';
+        params.atten->t          = nan;
+    });
+    TestInvalid<false>("salinity", "Salinity = ", [&](P2 &params) {
+        params.ssp->AttenUnit[1] = 'F';
+        params.atten->Salinity   = -5;
+    });
+    // The valid ranges of the formulas are not checked, but their result is
+    TestInvalid<false>("Francois-Garrison result", "Nepers/m", [&](P2 &params) {
+        params.ssp->AttenUnit[1] = 'F';
+        params.atten->t          = 1000;
+        params.freqinfo->freq0   = 1000000;
+        params.ssp->dirty        = true;
+    });
+    TestInvalid<false>("biological layer", "a0 = ", [&](P2 &params) {
+        params.ssp->AttenUnit[1] = 'B';
+        params.atten->NBioLayers = 1;
+        params.atten->bio[0]     = {0, 5000, 100, 5, -1};
+    });
+    // {alphaR, betaR, rho, alphaI, betaI}
+    const std::pair<const char *, std::array<real, 5>> halfspaces[]
+        = {{"alphaR = ", {-1700, 0, 1.8, 0.5, 0}},
+           {"alphaR must", {0, 0, 1.8, 0.5, 0}},
+           {"betaR = ", {1700, -600, 1.8, 0.5, 0}},
+           {"rho = ", {1700, 0, -1.8, 0.5, 0}},
+           {"alphaI = ", {1700, 0, 1.8, -0.5, 0}},
+           {"betaI = ", {1700, 600, 1.8, 0.5, -1}}};
+    for(const auto &h : halfspaces) {
+        const auto set = [&](bhc::HSInfo &hs) {
+            hs.alphaR = h.second[0];
+            hs.betaR  = h.second[1];
+            hs.rho    = h.second[2];
+            hs.alphaI = h.second[3];
+            hs.betaI  = h.second[4];
+        };
+        TestInvalid<false>("halfspace", h.first, [&](P2 &params) {
+            params.Bdry->Bot.hs.bc = 'A';
+            set(params.Bdry->Bot.hs);
+        });
+        TestInvalid<false>("halfspace of a node", h.first, [&](P2 &params) {
+            params.Bdry->Top.hs.bc = 'A';
+            bhc::extsetup_altimetry(params, 2);
+            params.bdinfo->top.type[1] = 'L';
+            for(int32_t i = 0; i < 2; ++i) {
+                params.bdinfo->top.bd[i].x = bhc::vec2(-200 + 400 * i, 0);
+                set(params.bdinfo->top.bd[i].hs);
+            }
+        });
+    }
+    for(real Mz : {(real)-9, (real)1000}) {
+        TestInvalid<false>("grain size", "Grain size = ", [&](P2 &params) {
+            params.Bdry->Bot.hs.bc  = 'G';
+            params.Bdry->Bot.hsx.Mz = Mz;
+        });
+    }
+    TestInvalid<false>("reflection coefficient", "coefficient = ", [&](P2 &params) {
+        bhc::extsetup_brc(params, 2);
+        params.refl->bot.r[0]      = {0, -1, 0};
+        params.refl->bot.r[1]      = {90, -1, 0};
+        params.refl->bot.inDegrees = true;
+    });
     TestInvalid<false>("bathymetry", "Bathymetry = ", [&](P2 &params) {
         bhc::extsetup_bathymetry(params, 3, 0);
         params.bdinfo->bot.bd[0].x   = bhc::vec2(-20, 5000);
@@ -477,6 +551,19 @@ static void TestInvalidValues()
         },
         nullptr);
     Check(res.ok, "ray run without a beam width", "no error");
+    // The properties of each node are not used, as the bottom is rigid
+    res = Run<false, false>(
+        nullptr,
+        [](P2 &params) {
+            bhc::extsetup_bathymetry(params, 2, 0);
+            params.bdinfo->bot.type[1] = 'L';
+            for(int32_t i = 0; i < 2; ++i) {
+                params.bdinfo->bot.bd[i].x  = bhc::vec2(-200 + 400 * i, 5000);
+                params.bdinfo->bot.bd[i].hs = bhc::HSInfo{};
+            }
+        },
+        nullptr);
+    Check(res.ok, "unused halfspace properties of zero", "no error");
 }
 
 /// It must be possible to call finalize() if setup() failed, however early
