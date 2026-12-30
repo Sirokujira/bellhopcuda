@@ -102,8 +102,16 @@ public:
         switch(GetBdry(params).hs.bc) {
         case 'V': break;
         case 'R': break;
-        case 'A': CheckHalfspace(params, GetBdry(params).hs); break;
-        case 'G': CheckFinite(params, "Grain size", GetBdry(params).hsx.Mz); break;
+        case 'A':
+            CheckHalfspace(params, GetBdry(params).hs, !IsLongFormat(params));
+            break;
+        case 'G':
+            // For example, -9 would be treated like clay instead of gravel
+            CheckFinite(params, "Grain size", GetBdry(params).hsx.Mz);
+            if(GetBdry(params).hsx.Mz < RL(-1.0)) {
+                EXTERR("Grain size = %g phi must be at least -1", GetBdry(params).hsx.Mz);
+            }
+            break;
         case 'F': break;
         case 'W': break;
         case 'P': break;
@@ -221,12 +229,20 @@ public:
             hs.alphaI = alpha2_f * (vr / FL(1000.0)) * FL(1500.0) * STD::log(FL(10.0))
                 / (FL(40.0) * REAL_PI); // loss parameter Sect. IV., Eq. (4) of handbook
 
+            if(hs.alphaR <= RL(0.0) || hs.rho <= RL(0.0)) {
+                EXTERR("Grain size = %g phi is too large", hsx.Mz);
+            }
             hs.cP = crci(params, hsx.zTemp, hs.alphaR, hs.alphaI, {'L', ' '});
             hs.cS = FL(0.0);
         }
     }
 
 private:
+    /// Whether the altimetry / bathymetry overrides the properties of the halfspace
+    bool IsLongFormat(const bhcParams<O3D> &params) const
+    {
+        return (ISTOP ? params.bdinfo->top.type[1] : params.bdinfo->bot.type[1]) == 'L';
+    }
     BdryPtSmall &GetBdry(const bhcParams<O3D> &params) const
     {
         if constexpr(ISTOP)

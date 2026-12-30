@@ -474,6 +474,13 @@ template<bool O3D> inline void CheckFinite(
     if(!std::isfinite(x)) EXTERR("%s = %g is invalid", Description, x);
 }
 
+template<bool O3D> inline void CheckNotNegative(
+    const bhcParams<O3D> &params, const char *Description, double x)
+{
+    CheckFinite(params, Description, x);
+    if(x < 0) EXTERR("%s = %g must not be negative", Description, x);
+}
+
 template<bool O3D, typename REAL> inline void ValidateVector(
     bhcParams<O3D> &params, REAL *&x, int32_t &Nx, const char *Description,
     bool repeatOK = false)

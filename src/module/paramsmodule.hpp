@@ -61,13 +61,15 @@ public:
 
 /// Properties of the medium above or below the ocean which are set by the user
 template<bool O3D> inline void CheckHalfspace(
-    const bhcParams<O3D> &params, const HSInfo &hs)
+    const bhcParams<O3D> &params, const HSInfo &hs, bool isUsed)
 {
-    CheckFinite(params, "Halfspace alphaR", hs.alphaR);
-    CheckFinite(params, "Halfspace betaR", hs.betaR);
-    CheckFinite(params, "Halfspace rho", hs.rho);
-    CheckFinite(params, "Halfspace alphaI", hs.alphaI);
-    CheckFinite(params, "Halfspace betaI", hs.betaI);
+    CheckNotNegative(params, "Halfspace alphaR", hs.alphaR);
+    CheckNotNegative(params, "Halfspace betaR", hs.betaR);
+    CheckNotNegative(params, "Halfspace rho", hs.rho);
+    CheckNotNegative(params, "Halfspace alphaI", hs.alphaI);
+    CheckNotNegative(params, "Halfspace betaI", hs.betaI);
+    // The properties are not used for other boundary conditions, so they may be zero
+    if(isUsed && hs.alphaR == RL(0.0)) EXTERR("Halfspace alphaR must not be zero");
 }
 
 }} // namespace bhc::module

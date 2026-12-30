@@ -403,14 +403,14 @@ public:
                 * (O3D ? (size_t)ssp->Nx * ssp->Ny : (size_t)ssp->Nr);
             for(size_t i = 0; i < n; ++i) CheckSpeed(params, ssp->cMat[i]);
             for(int32_t i = 0; ssp->Type == 'Q' && i < ssp->NPts; ++i) {
-                CheckFinite(params, "SSP: rho", ssp->rho[i]);
+                CheckNotNegative(params, "SSP: rho", ssp->rho[i]);
             }
         } else if(ssp->Type != 'A') {
             for(int32_t i = 0; i < ssp->NPts; ++i) {
                 CheckSpeed(params, ssp->alphaR[i]);
                 CheckFinite(params, "SSP: betaR", ssp->betaR[i]);
-                CheckFinite(params, "SSP: rho", ssp->rho[i]);
-                CheckFinite(params, "SSP: alphaI", ssp->alphaI[i]);
+                CheckNotNegative(params, "SSP: rho", ssp->rho[i]);
+                CheckNotNegative(params, "SSP: alphaI", ssp->alphaI[i]);
                 CheckFinite(params, "SSP: betaI", ssp->betaI[i]);
             }
         }

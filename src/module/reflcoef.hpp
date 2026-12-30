@@ -137,7 +137,9 @@ public:
         }
         for(int32_t i = 0; i < refltb->NPts; ++i) {
             CheckFinite(params, "Reflection coefficient angle", refltb->r[i].theta);
-            CheckFinite(params, "Reflection coefficient", refltb->r[i].r);
+            // Rays with a negative amplitude would be lost. This is the magnitude, and
+            // the sign belongs in the phase.
+            CheckNotNegative(params, "Reflection coefficient", refltb->r[i].r);
             CheckFinite(params, "Reflection coefficient phase", refltb->r[i].phi);
         }
     }

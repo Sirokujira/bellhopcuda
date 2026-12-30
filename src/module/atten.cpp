@@ -179,6 +179,12 @@ template<bool O3D> cpx crci(
         break;
     }
 
+    // E.g. if the volume attenuation formulas are used far outside their valid range.
+    // The sound would get louder along the ray, or the field would be NaN.
+    if(!(alphaT >= RL(0.0)) || !std::isfinite(alphaT)) {
+        EXTERR("attenuation: crci: The attenuation = %g Nepers/m is invalid", alphaT);
+    }
+
     // Convert Nepers/m to equivalent imaginary sound speed
     alphaT *= SQ(c) / omega;
     ret = cpx(c, alphaT);
