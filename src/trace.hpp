@@ -266,6 +266,22 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayInit(
 }
 
 /**
+ * Whether a ray with tangent t (before the reflection) travels back into the ocean if it
+ * is reflected with the normal nInt.
+ *
+ * nSeg: outward normal of the segment of the boundary
+ */
+template<bool O3D, bool R3D> HOST_DEVICE inline bool IsReflectedInward(
+    const VEC23<R3D> &t, const VEC23<O3D> &nInt, const VEC23<O3D> &nSeg,
+    const Origin<O3D, R3D> &org)
+{
+    VEC23<R3D> n = OceanToRayT<O3D, R3D>(nInt, org);
+    n /= glm::length(n); // it is projected in Nx2D
+    VEC23<R3D> tRefl = t - RL(2.0) * glm::dot(t, n) * n;
+    return glm::dot(tRefl, OceanToRayT<O3D, R3D>(nSeg, org)) < RL(0.0);
+}
+
+/**
  * LP: Pulled out contents of ray update loop. Returns the number of ray steps
  * taken (i.e. normally 1, or 2 if reflected).
  *
@@ -404,6 +420,18 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
             }
             rcurv.kappa = bd0->kappa;
         }
+
+#ifndef BHC_MATCH_FORTRAN
+        // The ray has hit the plane segment, but it is reflected with the interpolated
+        // normal. At very small grazing angles, it could still travel out of the ocean
+        // after this, and would be lost.
+        if(bdi.type[0] == 'C'
+           && !IsReflectedInward<O3D, R3D>(point1.t, nInt, bdstb.n, org)) {
+            // In 3D, the curvatures belong to a normal which may point inward
+            nInt = glm::dot(nInt, bdstb.n) < RL(0.0) ? -bdstb.n : bdstb.n;
+            if constexpr(!O3D) tInt = bdi.bd[bdstb.Iseg].t;
+        }
+#endif
 
         Reflect<CFG, O3D, R3D>(
             point1, point2, hs, topRefl, tInt, nInt, rcurv, freqinfo->freq0, refltb, Beam,

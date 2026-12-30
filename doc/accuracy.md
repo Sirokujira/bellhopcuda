@@ -158,6 +158,11 @@ differ from our Fortran version:
   nodes are not equally spaced. Also, a 2D boundary from a file continues horizontally
   beyond its ends. In our Fortran version, rays are reflected there as if the boundary had
   half the slope of its first or last segment.
+- If a boundary is curvilinear, rays still hit its straight segments, but are reflected
+  with an interpolated normal. In our Fortran version, rays at very small angles to the
+  segment can travel out of the ocean after this, and are lost. (For example, with nodes
+  every 100 m on a circle with a radius of 10 km, this happens up to about 0.6 degrees.)
+  In these cases, we use the normal of the segment instead.
 - The size and shape of the beams match the distances between neighboring rays. (The
   paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
   these errors when rays are reflected, or the gradient of the sound speed changes:
