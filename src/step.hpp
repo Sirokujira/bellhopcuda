@@ -114,6 +114,14 @@ template<bool O3D> HOST_DEVICE inline void TopBotCrossing(
     const VEC23<O3D> &x0, const VEC23<O3D> &urayt, bool &refl, int32_t &snapDim)
 {
     if(!stepTo) h = REAL_MAX;
+#ifndef BHC_MATCH_FORTRAN
+    // After a reflection, the ray may still be outside due to rounding. If it is on its
+    // way back, it must not be reflected again, as this would turn it outward.
+    if(glm::dot(urayt, bd.n) <= RL(0.0)) {
+        refl = false;
+        return;
+    }
+#endif
     VEC23<O3D> d, d0;
     d  = x - bd.x;  // vector from top / bottom to ray
     d0 = x0 - bd.x; // vector from top / bottom node to ray origin
@@ -341,6 +349,26 @@ template<bool O3D> HOST_DEVICE inline void ReduceStep(
 }
 
 /**
+ * Whether a ray must be reflected after an infinitesimal step
+ *
+ * d: vector from top / bottom to ray
+ * n: outward normal of the boundary
+ */
+template<bool O3D> HOST_DEVICE inline bool IsReflectedAfterSmallStep(
+    const VEC23<O3D> &d, [[maybe_unused]] const VEC23<O3D> &urayt, const VEC23<O3D> &n,
+    [[maybe_unused]] real tolerance)
+{
+#ifdef BHC_MATCH_FORTRAN
+    return glm::dot(n, d) > REAL_EPSILON;
+#else
+    // If the ray is almost parallel to the boundary, the step may be too small to change
+    // the depth. If it had to be outside, the ray would continue along the boundary.
+    // For the direction, see TopBotCrossing.
+    return glm::dot(n, urayt) > RL(0.0) && glm::dot(n, d) > -tolerance;
+#endif
+}
+
+/**
  * snapDim: See OceanToRayX.
  */
 template<bool O3D> HOST_DEVICE inline void StepToBdry(
@@ -395,9 +423,10 @@ template<bool O3D> HOST_DEVICE inline void StepToBdry(
         printf("StepToBdry small step forced h %g to (%g,%g)\n", h, x2.x, x2.y);
 #endif
         // Recheck reflection conditions
+        const real tolerance = BdryRoundingError<O3D>(x2, Beam);
         VEC23<O3D> d;
         d = x2 - bds.top.x; // vector from top to ray
-        if(glm::dot(bds.top.n, d) > REAL_EPSILON) {
+        if(IsReflectedAfterSmallStep<O3D>(d, urayt, bds.top.n, tolerance)) {
             topRefl = true;
             if constexpr(O3D) {
                 bds.top.td.justSteppedTo = false;
@@ -408,7 +437,7 @@ template<bool O3D> HOST_DEVICE inline void StepToBdry(
             topRefl = false;
         }
         d = x2 - bds.bot.x; // vector from bottom to ray
-        if(glm::dot(bds.bot.n, d) > REAL_EPSILON) {
+        if(IsReflectedAfterSmallStep<O3D>(d, urayt, bds.bot.n, tolerance)) {
             botRefl = true;
             topRefl = false;
             if constexpr(O3D) {
