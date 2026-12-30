@@ -163,6 +163,10 @@ differ from our Fortran version:
   segment can travel out of the ocean after this, and are lost. (For example, with nodes
   every 100 m on a circle with a radius of 10 km, this happens up to about 0.6 degrees.)
   In these cases, we use the normal of the segment instead.
+- Rays which are almost parallel to the surface or bottom are no longer lost or stuck if
+  they are slightly outside, or exactly at the boundary, due to rounding. In single
+  precision (`BHC_USE_FLOATS`), this could affect more than 10 % of the rays within about
+  a degree of a boundary which they follow over many reflections.
 - The size and shape of the beams match the distances between neighboring rays. (The
   paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
   these errors when rays are reflected, or the gradient of the sound speed changes:

@@ -492,8 +492,13 @@ template<bool O3D, bool R3D> HOST_DEVICE inline bool RayTerminate(
     } else {
         leftbox = IsOutsideBeamBoxDim<false, 0>(point.x, Beam, xs)
             || IsOutsideBeamBoxDim<false, 1>(point.x, Beam, xs);
-        escapedboundaries = (DistBegTop < FL(0.0) && DistEndTop < FL(0.0))
-            || (DistBegBot < FL(0.0) && DistEndBot < FL(0.0));
+        real minDist = RL(0.0);
+#ifndef BHC_MATCH_FORTRAN
+        // Rays which are almost parallel to the boundary may be outside due to rounding
+        minDist = -BdryRoundingError<O3D>(point.x, Beam);
+#endif
+        escapedboundaries = (DistBegTop < minDist && DistEndTop < minDist)
+            || (DistBegBot < minDist && DistEndBot < minDist);
         toomanysmallsteps = false; // LP: The small step counter is never checked in 2D.
     }
     bool lostenergy = point.Amp < FL(0.005);

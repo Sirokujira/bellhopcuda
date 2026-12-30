@@ -1103,11 +1103,96 @@ template<bool O3D, bool R3D> static void TestSmallGrazingAngles(bool hill, bool 
         "%d reflections, %d rays lost, %d points outside, error %.2f degrees, allowed "
         "1.00 degrees",
         reflections, lost, outside, error);
-    // In single precision, a ray which is almost parallel to a segment can be on the
-    // wrong side of it due to rounding, also if the boundary is not curvilinear
-    const int32_t allowedLost = Single ? 2 : 0;
+    Check(reflections > 0 && lost == 0 && outside == 0 && error <= 1, name, what);
+}
+
+/// Many rays which are almost parallel to the boundary. Due to rounding, some of them are
+/// slightly outside after a reflection, or hit the boundary without crossing it. This
+/// matters especially in single precision. None of them must be lost or get stuck.
+template<bool O3D, bool R3D> static void TestAlmostParallelRays(
+    const std::string &shape, char type, bool top, double slope,
+    const std::function<double(double)> &depth)
+{
+    const double total = 15000, boxX = 8000; // turned upside down for the top
+    const int32_t nRays = 1500;
+    bhc::bhcParams<O3D> params;
+    bhc::bhcOutputs<O3D, R3D> outputs;
+    int32_t reflections = 0, lost = 0, maxSteps = 0;
+    bool ok = bhc::setup(GetInit(nullptr), params, outputs);
+    if(ok) {
+        params.Beam->RunType[0] = 'R';
+        params.Beam->rangeInKm  = false;
+        params.Beam->deltas     = 50;
+        params.Beam->Box.x      = (real)boxX;
+        params.Beam->Box.y      = 20000;
+        params.ssp->NPts        = 2;
+        for(int32_t iz = 0; iz < 2; ++iz) {
+            params.ssp->z[iz]      = (real)(iz * total);
+            params.ssp->alphaR[iz] = 1500;
+            params.ssp->betaR[iz] = params.ssp->alphaI[iz] = params.ssp->betaI[iz] = 0;
+            params.ssp->rho[iz]                                                    = 1;
+        }
+        params.ssp->dirty         = true;
+        params.Bdry->Bot.hs.Depth = (real)total;
+        params.Bdry->Bot.hs.bc    = 'R';
+        extsetup_sz(params, 1);
+        const double z0   = depth(0) - 1;
+        params.Pos->Sz[0] = (real)(top ? total - z0 : z0);
+        extsetup_rayelevations(params, nRays);
+        params.Angles->alpha.inDegrees = false;
+        for(int32_t i = 0; i < nRays; ++i) {
+            // From almost zero to 1.5 degrees downward (upward for the top)
+            double angle = std::atan(slope) + (i + 0.5) * 0.001 * DegToRad;
+            params.Angles->alpha.angles[top ? nRays - 1 - i : i] = (real)(top ? -angle
+                                                                              : angle);
+        }
+        if constexpr(O3D) {
+            params.Beam->Box.z = 20000;
+            extsetup_raybearings(params, 1);
+            params.Angles->beta.angles[0] = 0;
+        }
+        SetBoundary<O3D>(
+            params, top, Range(-9000, 100, 181), {-9000, 9000},
+            [&](double x, double) { return top ? total - depth(x) : depth(x); });
+        (top ? params.bdinfo->top : params.bdinfo->bot).type[0] = type;
+        ok = bhc::run(params, outputs) && outputs.rayinfo->NRays == nRays;
+    }
+    if(ok) {
+        for(int32_t i = 0; i < nRays; ++i) {
+            const auto &res = outputs.rayinfo->results[i];
+            const auto &end = res.ray[res.Nsteps - 1];
+            if(end.x.x < boxX - 1) ++lost;
+            reflections += end.NumTopBnc + end.NumBotBnc;
+            maxSteps = std::max(maxSteps, res.Nsteps);
+        }
+    }
+    bhc::finalize(params, outputs);
+    char what[150];
+    std::snprintf(
+        what, sizeof(what),
+        "%d reflections, %d rays lost, at most %d steps, allowed 1000", reflections, lost,
+        maxSteps);
     Check(
-        reflections > 0 && lost <= allowedLost && outside == 0 && error <= 1, name, what);
+        ok && reflections > 0 && lost == 0 && maxSteps <= 1000,
+        Name<O3D, R3D>("almost parallel rays, " + shape, type) + (top ? ", top" : ""),
+        what);
+}
+
+template<bool O3D, bool R3D> static void TestAlmostParallelRays()
+{
+    for(bool top : {false, true}) {
+        for(char type : {'L', 'C'}) {
+            TestAlmostParallelRays<O3D, R3D>("circle", type, top, 0, [](double x) {
+                return std::sqrt(1e8 - x * x);
+            });
+        }
+        TestAlmostParallelRays<O3D, R3D>("slope", 'L', top, -0.2, [](double x) {
+            return 9000 - 0.2 * x;
+        });
+        TestAlmostParallelRays<O3D, R3D>("flat", 'L', top, 0, [](double) {
+            return 9000;
+        });
+    }
 }
 
 /// The ray is reflected several times by slopes which are not in its direction. In Nx2D,
@@ -1375,6 +1460,9 @@ int main()
     TestNeighborRays<false, false>();
     TestNeighborRays<true, false>();
     TestNeighborRays<true, true>();
+    TestAlmostParallelRays<false, false>();
+    TestAlmostParallelRays<true, false>();
+    TestAlmostParallelRays<true, true>();
     for(bool hill : {false, true}) {
         for(bool top : {false, true}) {
             TestSmallGrazingAngles<false, false>(hill, top);

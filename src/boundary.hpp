@@ -50,6 +50,18 @@ HOST_DEVICE inline bool IsBdryExtension(const BdryPtFull<false> &pt)
 #endif
 
 /**
+ * Upper limit for the error of the distance between a point and the boundary due to
+ * rounding
+ */
+template<bool O3D> HOST_DEVICE inline real BdryRoundingError(
+    const VEC23<O3D> &x, const BeamStructure<O3D> *Beam)
+{
+    real sum = Beam->deltas; // the error is not zero if the ray is close to x = 0
+    for(int32_t i = 0; i < (O3D ? 3 : 2); ++i) sum += STD::abs(x[i]);
+    return RL(8.0) * REAL_EPSILON * sum;
+}
+
+/**
  * Copy only some of the geoacoustic data from the position-dependent array to
  * the current halfspace information. The rest of the fields are left alone from
  * the global (non-position-dependent) version.
