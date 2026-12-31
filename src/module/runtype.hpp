@@ -47,9 +47,9 @@ public:
     }
     virtual void Write(bhcParams<O3D> &params, LDOFile &ENVFile) const override
     {
-        ENVFile << std::string(params.Beam->RunType, 6);
+        ENVFile << std::string(params.Beam->RunType, 7);
         ENVFile.write("! RunType, infl/beam type, ignored, point source, rectilinear "
-                      "grid, dim\n");
+                      "grid, dim, beam displacement\n");
     }
     virtual void SetupPost(bhcParams<O3D> &params) const override
     {

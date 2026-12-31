@@ -189,6 +189,141 @@ HOST_DEVICE inline void ReflectBeam3D(
 }
 #endif
 
+#ifndef BHC_MATCH_FORTRAN
+/// A complex function of one variable, and its first and second derivatives
+struct CpxDerivs {
+    cpx v, d1, d2;
+};
+HOST_DEVICE inline CpxDerivs operator+(const CpxDerivs &a, const CpxDerivs &b)
+{
+    return {a.v + b.v, a.d1 + b.d1, a.d2 + b.d2};
+}
+HOST_DEVICE inline CpxDerivs operator*(const cpx &a, const CpxDerivs &b)
+{
+    return {a * b.v, a * b.d1, a * b.d2};
+}
+HOST_DEVICE inline CpxDerivs operator*(const CpxDerivs &a, const CpxDerivs &b)
+{
+    return {
+        a.v * b.v, a.d1 * b.v + a.v * b.d1,
+        a.d2 * b.v + RL(2.0) * a.d1 * b.d1 + a.v * b.d2};
+}
+HOST_DEVICE inline CpxDerivs Sqrt(const CpxDerivs &a)
+{
+    cpx v = STD::sqrt(a.v);
+    // As in Reflect, use the positive branch
+    if(NearlyZero(v.real()) && v.imag() < RL(0.0)) v = -v;
+    const cpx d1 = a.d1 / (RL(2.0) * v);
+    return {v, d1, (RL(0.5) * a.d2 - d1 * d1) / v};
+}
+
+/**
+ * A beam which is reflected at a halfspace is displaced along the boundary, because the
+ * phase phi of the reflection coefficient depends on the angle. With the phase
+ * omega * tau - phi, the paths of stationary phase have
+ *   shift = d phi / d k_x = Im(R' / R) / omega,
+ * where k_x = omega * s is the wavenumber along the boundary, and R' = dR/ds. This is
+ * for the same reflection coefficient as in Reflect, including shear waves.
+ *
+ * s, sn: components of the ray tangent (slowness) along and normal to the boundary, >= 0
+ * shift: displacement in m, in the direction of the ray along the boundary
+ * dshift: its derivative with respect to s
+ * return: false if there is no finite displacement (exactly at a critical angle)
+ */
+HOST_DEVICE inline bool BeamDisplacement(
+    const HSInfo &hs, real rhoWater, real omega, real s, real sn, real &shift,
+    real &dshift)
+{
+    const cpx one(RL(1.0), RL(0.0));
+    const CpxDerivs s2 = {one * SQ(s), one * (RL(2.0) * s), one * RL(2.0)};
+    // d (s^2 + sn^2) = 0
+    const CpxDerivs kz
+        = {one * sn, one * (-s / sn), one * (-(SQ(s) + SQ(sn)) / CUBE(sn))};
+    const cpx zero(RL(0.0), RL(0.0));
+    const CpxDerivs kzP2 = s2 + CpxDerivs{-one / SQ(hs.cP), zero, zero};
+    const CpxDerivs kzP  = Sqrt(kzP2);
+    CpxDerivs f, g;
+    if(hs.cS.real() > FL(0.0)) {
+        const CpxDerivs kzS2 = s2 + CpxDerivs{-one / SQ(hs.cS), zero, zero};
+        const CpxDerivs sum  = kzS2 + s2;
+        g = hs.rho * SQ(hs.cS) * (sum * sum + (-RL(4.0) * one) * (Sqrt(kzS2) * kzP * s2));
+        f = kzP * CpxDerivs{one / SQ(hs.cS), zero, zero};
+    } else {
+        g = {one * hs.rho, zero, zero};
+        f = kzP;
+    }
+    // Derivatives of log(R), R = num / den
+    const CpxDerivs a = J * (kz * g), b = (one * rhoWater) * f;
+    const CpxDerivs num = a + (-one) * b, den = a + b;
+    const cpx num1 = num.d1 / num.v, den1 = den.d1 / den.v;
+    const cpx log1 = num1 - den1;
+    const cpx log2 = num.d2 / num.v - num1 * num1 - den.d2 / den.v + den1 * den1;
+    shift          = log1.imag() / omega;
+    dshift         = log2.imag() / omega;
+    return STD::isfinite(shift) && STD::isfinite(dshift);
+}
+
+/**
+ * Displaces a ray along the boundary after the reflection, see BeamDisplacement. The
+ * neighboring rays have a different displacement, which changes q: if their slowness
+ * along the boundary differs by ds, this is dshift * ds in the direction of the ray, and
+ * shift * ds / s perpendicular to it (only in 3D). If the rays are curved, i.e. there is
+ * a gradient of c, this displacement also changes their direction, p. It is assumed that
+ * the boundary is plane, and that c only changes normal to it.
+ *
+ * tBdry: unit vector along the boundary, s = dot(t, tBdry), sn: see BeamDisplacement
+ */
+template<bool R3D> HOST_DEVICE inline void DisplaceBeam(
+    rayPt<R3D> &point, const HSInfo &hs, real rhoWater, real omega,
+    const VEC23<R3D> &tBdry, const VEC23<R3D> &nBdry, const VEC23<R3D> &gradc, real s,
+    real sn, bool isCerveny)
+{
+    real shift, dshift;
+    const real sabs = STD::abs(s);
+    if(!(sabs > RL(0.0) && sn > RL(0.0))) return;
+    if(!BeamDisplacement(hs, rhoWater, omega, sabs, sn, shift, dshift)) return;
+    const auto qOld    = point.q;
+    const real c       = point.c;
+    const VEC23<R3D> u = s < RL(0.0) ? -tBdry : tBdry; // direction of the ray
+    if constexpr(R3D) {
+        vec3 e1, e2;
+        RayNormal_unit(c * point.t, point.phi, e1, e2);
+        const vec3 v = glm::cross(nBdry, u);
+        const vec2 eu(glm::dot(e1, u), glm::dot(e2, u));
+        const vec2 ev(glm::dot(e1, v), glm::dot(e2, v));
+        const vec2 gu = vec2(glm::dot(gradc, e1), glm::dot(gradc, e2)) * (sabs / c);
+        // Columns of p and q: component along e1 or e2, rows: change of elevation or
+        // bearing. du, dv: relative displacements along u and v
+        const vec2 du = dshift * (point.p * eu - point.q * gu);
+        const vec2 dv = (shift / sabs) * (point.p * ev);
+        point.p += glm::outerProduct(du, gu);
+        point.q += glm::outerProduct(du, eu) + glm::outerProduct(dv, ev);
+    } else {
+        // The normal has the opposite direction for the reflected ray, see above, but
+        // this cancels out.
+        const vec2 rayn = c * vec2(-point.t.y, point.t.x);
+        const real eu   = glm::dot(rayn, u);
+        const real gu   = glm::dot(gradc, rayn) * (sabs / c);
+        const vec2 du   = dshift * (point.p * eu - point.q * gu);
+        point.p += du * gu;
+        point.q += du * eu;
+    }
+    point.x += shift * u;
+    point.tau += shift * sabs;
+
+    // If the neighboring rays have crossed, there is a caustic, but unlike the others, it
+    // is passed backward: the phase changes by -pi/2. At any change of the sign of q, all
+    // beams except Cerveny's add pi/2.
+    real sign;
+    if constexpr(R3D) {
+        sign = glm::determinant(qOld) * glm::determinant(point.q);
+    } else {
+        sign = qOld.x * point.q.x;
+    }
+    if(sign < RL(0.0) && !isCerveny) point.Phase -= REAL_PI;
+}
+#endif
+
 /**
  * LP: Given that a reflection has occurred, reflect the ray/beam off the top
  * or bottom boundary.
@@ -477,6 +612,17 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
             newPoint.Amp   = STD::abs(Refl) * oldPoint.Amp;
             newPoint.Phase = oldPoint.Phase + STD::atan2(Refl.imag(), Refl.real());
 
+#ifndef BHC_MATCH_FORTRAN
+            if(Beam->Type[3] == 'S') { // beam displacement
+                DisplaceBeam<R3D>(
+                    newPoint, hs, o.rho, omega, tBdry, nBdry_ray, o.gradc, Tg,
+                    STD::abs(Th), IsCervenyInfl(Beam));
+            }
+#else
+            // The Fortran version ignores this option in 3D. Its formulas ignore the
+            // density of the water, shear waves, and the slope of the boundary for the
+            // angle. The displacement at the top, and the change of q close to the
+            // critical angle have the wrong sign.
             if constexpr(!R3D) {
                 // compute beam-displacement Tindle, Eq. (14)
                 // needs a correction to beam-width as well ...
@@ -552,6 +698,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void Reflect(
                                           // change
                 }
             }
+#endif
         }
     } else {
         RunError(errState, BHC_ERR_BOUNDARY_CONDITION_TYPE);

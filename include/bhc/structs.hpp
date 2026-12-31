@@ -337,6 +337,8 @@ template<bool O3D> struct BeamStructure {
     // filling, 'M' minimum width at the range rLoop (in km), 'W' WKB (also uses rLoop),
     // or 'C' Cerveny (as narrow as possible everywhere)
     char Type[4];
+    // RunType[6] is 'S' to displace the beams along the boundary when they are reflected
+    // at a halfspace, otherwise ' '. (It is copied to Type[3].)
     char RunType[7];
     bool rangeInKm;  // Box R, X, Y specified in km, converted to meters in preprocess
     bool autoDeltas; // stores whether deltas was automatically computed, for echo
