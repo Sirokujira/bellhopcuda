@@ -668,6 +668,15 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void MainFieldMode
         }
         ++is;
         if(twoSteps) {
+#ifndef BHC_MATCH_FORTRAN
+            if constexpr(CFG::infl::IsRayCen()) {
+                // If the ray was displaced along the boundary when it was reflected, this
+                // is not a step along the ray. The normals of the incident and reflected
+                // rays have different directions, so there may be receivers between them
+                // which are far away from the ray. Skip this like other reflections.
+                point1.x = point2.x;
+            }
+#endif
             if(!Step_Influence<CFG, O3D, R3D>(
                    point1, point2, inflray, is, uAllSources, ConstBdry, org, ssp, iSeg,
                    Pos, Beam, eigen, arrinfo, errState))
