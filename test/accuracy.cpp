@@ -768,12 +768,12 @@ struct Solid {
     double rho;
 };
 
-/// Reflection coefficient for a plane wave with this grazing angle, for the time
-/// dependence exp(+i omega t). (Brekhovskikh & Lysanov, Fundamentals of Ocean Acoustics)
-static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, double angle)
+/// Reflection coefficient for a plane wave, for the time dependence exp(+i omega t).
+/// (Brekhovskikh & Lysanov, Fundamentals of Ocean Acoustics)
+/// kx, kzWater: wavenumbers along and normal to the boundary, relative to the one in the
+/// water
+static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, Cpx kx, Cpx kzWater)
 {
-    // Wavenumbers are relative to the one in the water
-    const double kx = std::cos(angle);
     auto wavenumber = [&](double speed, double attenuation) {
         const double dbPerNeper = 20 / std::log(10);
         return SoundSpeed / speed * Cpx(1, -attenuation / (2 * Pi * dbPerNeper));
@@ -787,11 +787,17 @@ static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, double ang
     if(solid.cs > 0) {
         Cpx ks = wavenumber(solid.cs, solid.attenuationS);
         // Cosine of twice the grazing angle of the shear wave
-        Cpx cos2 = 2 * kx * kx / (ks * ks) - 1.0;
+        Cpx cos2 = 2.0 * kx * kx / (ks * ks) - 1.0;
         z        = z * cos2 * cos2 + impedance(ks) * (1.0 - cos2 * cos2);
     }
-    const double zWater = rhoWater / std::sin(angle);
+    const Cpx zWater = rhoWater / kzWater;
     return (z - zWater) / (z + zWater);
+}
+
+/// Same, as a function of the grazing angle
+static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, double angle)
+{
+    return ReflectionCoefficient(solid, rhoWater, std::cos(angle), std::sin(angle));
 }
 
 /// Direct path of a source whose amplitude depends on the angle. Outside the angles of
@@ -938,6 +944,99 @@ template<bool O3D, bool R3D> static void TestHalfspace(
             hs.alphaI       = (real)solid.attenuationP;
             hs.betaI        = (real)solid.attenuationS;
             hs.rho          = (real)solid.rho;
+        });
+}
+
+/// Field of a line source which is reflected at a solid halfspace, relative to the field
+/// of its image. This is the sum of plane waves, which are reflected with their own
+/// reflection coefficients. x: distance along the boundary, h: sum of the distances from
+/// the boundary
+static Cpx ReflectedSpectrum(
+    const Solid &solid, double rhoWater, double freq, double x, double h)
+{
+    const double k = 2 * Pi * freq / SoundSpeed;
+    // The path avoids the singularities at the critical angles, and the waves decay at
+    // its ends
+    const double offset = std::min(0.05, 3 / (k * x)), end = 1 + 30 / (k * h);
+    const int32_t n = (int32_t)(40 * (k * (x + h) * end / (2 * Pi) + 50));
+    Cpx reflected = 0, image = 0;
+    for(int32_t i = 0; i <= n; ++i) {
+        const double q = end * (2.0 * i / n - 1), t = std::tanh(q / 0.1);
+        const Cpx kx(q, offset * t), step(1, offset * (1 - t * t) / 0.1);
+        Cpx kz = std::sqrt(1.0 - kx * kx);
+        if(kz.imag() > 0) kz = -kz;
+        const Cpx wave = std::exp(Cpx(0, -k) * (kx * x + kz * h)) / kz * step;
+        reflected += wave * ReflectionCoefficient(solid, rhoWater, kx, kz);
+        image += wave;
+    }
+    return reflected / image;
+}
+
+/// Beams which are displaced along the boundary when they are reflected at a halfspace
+/// below or above the water. Without this, the errors are 4 to 8 times the allowed ones.
+template<bool O3D, bool R3D> static void TestDisplacement(
+    const Solid &solid, bool top, double slope, char type)
+{
+    const double rhoWater = 1.4, height = 200, sine = std::sin(slope * DegToRad),
+                 cosine = std::cos(slope * DegToRad);
+    // The water is at 0 <= z <= Depth close to the source, and the boundary passes
+    // through the origin or (0, Depth)
+    const double zb = top ? 0 : Depth, down = top ? -1 : 1;
+    Case c{50, zb - down * height, Range(2000, 100, 21), {0}, {}};
+    if(slope == 0) {
+        c.depths = Range(top ? 100 : Depth - 250, 50, 4);
+    } else {
+        c.depths = Range(Depth - 650, 50, 4);
+    }
+    // A sloping bottom is a cone in 2D, unless this is a line source
+    const bool line = !R3D && slope != 0;
+    // Distance from the boundary and along it
+    auto distance = [&](const Vec &x) {
+        return down * ((zb - x.z) * cosine - x.x * sine);
+    };
+    auto along = [&](const Vec &x) { return x.x * cosine - (x.z - zb) * sine; };
+    const Vec source{0, 0, c.sourceDepth};
+    const double d = distance(source);
+    const Image direct{source, 1};
+    const Image image{{2 * down * d * sine, 0, c.sourceDepth + 2 * down * d * cosine}, 1};
+    char name[100];
+    std::snprintf(
+        name, sizeof(name), "displacement %s %s, slope %.0f", top ? "below" : "above",
+        solid.name, slope);
+    CheckExact<O3D, R3D>(
+        Name<O3D, R3D>(name, type), 0.005, c,
+        [&](const Vec &x) {
+            return ExactField({direct}, x, c.freq, line)
+                + ReflectedSpectrum(
+                      solid, rhoWater, c.freq, along(x) - along(source), distance(x) + d)
+                * ExactField({image}, x, c.freq, line);
+        },
+        line, [](Vec) { return true; },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, type, 801, 40, 41, 20, 5000);
+            params.Beam->deltas = 50;
+            if(line) params.Beam->RunType[3] = 'X';
+            for(int32_t i = 0; i < params.ssp->NPts; ++i) {
+                params.ssp->rho[i] = (real)rhoWater;
+            }
+            params.ssp->dirty = true;
+            if(slope != 0) {
+                const std::vector<double> nodes{-6000, 6000};
+                SetBathymetry(params, nodes, nodes, [&](double x, double) {
+                    return Depth - x * sine / cosine;
+                });
+                params.Bdry->Bot.hs.Depth = (real)(2 * Depth);
+            }
+            SetNonReflecting(params, params.Bdry->Top.hs);
+            SetNonReflecting(params, params.Bdry->Bot.hs);
+            bhc::HSInfo &hs         = top ? params.Bdry->Top.hs : params.Bdry->Bot.hs;
+            hs.alphaR               = (real)solid.cp;
+            hs.betaR                = (real)solid.cs;
+            hs.alphaI               = (real)solid.attenuationP;
+            hs.betaI                = (real)solid.attenuationS;
+            hs.rho                  = (real)solid.rho;
+            params.Beam->RunType[6] = params.Beam->Type[3] = 'S';
         });
 }
 
@@ -1734,6 +1833,21 @@ template<bool O3D, bool R3D> static void TestNeighborRays()
         setRangeDependent(params);
         setPlanes(params);
     });
+    // At this low frequency, the beams are displaced by about 2 km
+    CheckNeighborRays<O3D, R3D>("displacement", 1e-3, [&](Params &params) {
+        setLayers(params);
+        SetBoundary(params, true, ends, ends, [](double, double) { return 0; });
+        SetBoundary(params, false, ends, ends, [](double, double) { return 5000; });
+        params.freqinfo->freq0 = 1;
+        for(bhc::HSInfo *hs : {&params.Bdry->Top.hs, &params.Bdry->Bot.hs}) {
+            hs->bc     = 'A';
+            hs->alphaR = 2500;
+            hs->betaR  = 0;
+            hs->alphaI = hs->betaI = (real)0.1;
+            hs->rho                = 2;
+        }
+        params.Beam->RunType[6] = params.Beam->Type[3] = 'S';
+    });
 }
 
 int main()
@@ -1887,6 +2001,18 @@ int main()
             TestHalfspace<false, false>(solid, top, false, true);
             TestHalfspace<true, false>(solid, top, false, true);
             TestHalfspace<true, true>(solid, top, false, true);
+        }
+    }
+    for(const Solid &solid :
+        {Solid{"sand", 1700, 0, 0.5, 0, 1.9},
+         Solid{"basalt", 5250, 2500, 0.1, 0.2, 2.7}}) {
+        for(double slope : {0, 5}) {
+            for(bool top : {false, true}) {
+                if(top && slope != 0) continue;
+                TestDisplacement<false, false>(solid, top, slope, 'g');
+                TestDisplacement<true, false>(solid, top, slope, 'g');
+                TestDisplacement<true, true>(solid, top, slope, 'g');
+            }
         }
     }
     TestPattern<false, false>();

@@ -716,6 +716,15 @@ int main()
         params.bdinfo->bot.type[0]   = 'C';
         params.bdinfo->bot.rangeInKm = true;
     });
+    auto displacement = [](auto &params) {
+        params.freqinfo->freq0     = 20;
+        params.Beam->RunType[6]    = 'S';
+        params.Bdry->Bot.hs.bc     = 'A';
+        params.Bdry->Bot.hs.alphaR = 1700;
+        params.Bdry->Bot.hs.rho    = 2;
+    };
+    Test<false, false>("beam_displacement", displacement);
+    Test<true, true>("beam_displacement_3D", displacement);
     Test<false, false>("ssp_linear", [](bhc::bhcParams<false> &params) {
         // Not an extsetup function, see the documentation of extsetup_ssp_quad
         params.ssp->Type = 'C';

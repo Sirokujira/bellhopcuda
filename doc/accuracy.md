@@ -182,6 +182,16 @@ differ from our Fortran version:
   source and at the receiver, as in 2D and in the exact solution. The Fortran version uses
   the sound speed at the receiver instead, so the pressure is too high or low by the
   square root of the ratio of the two (e.g. 1 % from 1500 to 1530 m/s).
+- The displacement of beams which are reflected at a halfspace (option `S`, the seventh
+  letter of the run type) is the derivative of the phase of the reflection coefficient.
+  This also works in 3D, where the Fortran version ignores the option. In 2D and Nx2D, the
+  Fortran version has these errors:
+  - It ignores the density of the water and the shear waves.
+  - The displacement has the wrong sign at the surface, and its effect on the size of the
+    beam has the wrong sign close to the critical angle.
+  - The angle is relative to the horizontal, even if the boundary slopes.
+  - The field may be NaN.
+  - If the displacement makes neighboring rays cross, the phase is wrong by 180 degrees.
 - For hexahedral SSPs, the densities and attenuations in the environmental file are
   interpolated to the depths of the `.ssp` file. The Fortran version uses those of the
   first point for the first depth etc., even if the depths are different, and doesn't set
