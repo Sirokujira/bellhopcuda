@@ -141,6 +141,11 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayInit(
     // linear interpolation to get amplitude
     real s = (rinit.SrcDeclAngle - sbp->SrcBmPat[2 * ibp + 0])
         / (sbp->SrcBmPat[2 * (ibp + 1) + 0] - sbp->SrcBmPat[2 * ibp + 0]);
+#ifndef BHC_MATCH_FORTRAN
+    // Keep the level of the first or last angle outside the table. Extrapolation can lead
+    // to large or negative amplitudes.
+    s = bhc::max(RL(0.0), bhc::min(RL(1.0), s));
+#endif
     float Amp0 = (FL(1.0) - s) * sbp->SrcBmPat[2 * ibp + 1]
         + s * sbp->SrcBmPat[2 * (ibp + 1) + 1]; // initial amplitude
 

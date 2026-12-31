@@ -246,7 +246,8 @@ struct ReflectionCoef {
 
 struct ReflectionInfoTopBot {
     int32_t NPts;
-    bool inDegrees; // Angles in degrees, converted to radians at preprocess
+    bool inDegrees; // phi in degrees, converted to radians at preprocess. theta is
+                    // always in degrees.
     ReflectionCoef *r;
 };
 struct ReflectionInfo {

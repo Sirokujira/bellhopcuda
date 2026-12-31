@@ -168,7 +168,8 @@ extern template BHC_API void extsetup_raybearings<true>(
  * write angles (monotonic, -180.0 to 180.0) and levels into params.sbp->SrcBmPat
  * with element 0 being the angle, element 1 being the level, and so on.
  * Set params.sbp->SBPIndB based on whether the levels are in dB or linear
- * amplitude.
+ * amplitude. Outside the angles given, the level of the first or last one
+ * is used.
  */
 template<bool O3D> void extsetup_sbp(bhcParams<O3D> &params, int32_t NSBPPts);
 extern template BHC_API void extsetup_sbp<false>(
@@ -222,7 +223,8 @@ extern template BHC_API void extsetup_bathymetry<true>(
  * Reallocate the top reflection coefficients to the given size. This also sets
  * params.Bdry->Top.hs.bc to 'F' (file) to use the reflection coefficients.
  * If you don't want to use them anymore, set that flag to something else like
- * 'V' (vacuum). Also set params.refl->top.inDegrees to the appropriate value.
+ * 'V' (vacuum). Also set params.refl->top.inDegrees based on whether the
+ * phases are in degrees or radians. The angles are always in degrees.
  */
 template<bool O3D> void extsetup_trc(bhcParams<O3D> &params, int32_t NPts);
 extern template BHC_API void extsetup_trc<false>(bhcParams<false> &params, int32_t NPts);
@@ -231,7 +233,8 @@ extern template BHC_API void extsetup_trc<true>(bhcParams<true> &params, int32_t
  * Reallocate the bottom reflection coefficients to the given size. This also sets
  * params.Bdry->Bot.hs.bc to 'F' (file) to use the reflection coefficients.
  * If you don't want to use them anymore, set that flag to something else like
- * 'R' (rigid). Also set params.refl->bot.inDegrees to the appropriate value.
+ * 'R' (rigid). Also set params.refl->bot.inDegrees based on whether the
+ * phases are in degrees or radians. The angles are always in degrees.
  */
 template<bool O3D> void extsetup_brc(bhcParams<O3D> &params, int32_t NPts);
 extern template BHC_API void extsetup_brc<false>(bhcParams<false> &params, int32_t NPts);

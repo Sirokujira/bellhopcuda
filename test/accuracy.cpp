@@ -264,17 +264,18 @@ template<bool O3D, bool R3D> static void CheckExact(
         setup);
 }
 
-/// Checks the rms error of the amplitude of an incoherent run, relative to its rms value.
-/// intensity is a function of the range and depth.
+/// Checks the rms error of the amplitude of an incoherent or semi-coherent run, relative
+/// to its rms value. intensity is a function of the range and depth.
 template<bool O3D, bool R3D> static void CheckIntensity(
     const std::string &name, double tolerance, const Case &c,
-    const std::function<double(double, double)> &intensity, const Setup<O3D> &setup)
+    const std::function<double(double, double)> &intensity, const Setup<O3D> &setup,
+    char runType = 'I')
 {
     Result res = Run<O3D, R3D>(
         nullptr,
         [&](bhc::bhcParams<O3D> &params) {
             setup(params);
-            params.Beam->RunType[0] = 'I';
+            params.Beam->RunType[0] = runType;
         },
         nullptr);
     double diff = res.ok ? 0 : INFINITY, sum = 0;
@@ -716,10 +717,86 @@ static Cpx ReflectionCoefficient(const Solid &solid, double rhoWater, double ang
     return (z - zWater) / (z + zWater);
 }
 
+/// Direct path of a source whose amplitude depends on the angle. Outside the angles of
+/// the pattern, it has the level of the first or last angle.
+template<bool O3D, bool R3D> static void TestPattern(
+    const std::string &shape, const std::vector<double> &angles,
+    const std::vector<double> &levels, bool inDB)
+{
+    Case c{10, 1500, Range(500, 500, 30), {0}, Range(250, 250, 19)};
+    const size_t n = angles.size();
+    auto amplitude = [&](double angle) {
+        std::vector<double> a = levels;
+        for(double &x : a) {
+            if(inDB) x = std::pow(10, x / 20);
+        }
+        if(angle <= angles[0]) return a[0];
+        for(size_t i = 1; i < n; ++i) {
+            if(angle > angles[i]) continue;
+            double s = (angle - angles[i - 1]) / (angles[i] - angles[i - 1]);
+            return (1 - s) * a[i - 1] + s * a[i];
+        }
+        return a[n - 1];
+    };
+    CheckExact<O3D, R3D>(
+        Name<O3D, R3D>("source pattern") + " " + shape, 0.03, c,
+        [&](const Vec &x) {
+            const double angle = std::atan2(x.z - c.sourceDepth, std::hypot(x.x, x.y));
+            return amplitude(angle / DegToRad)
+                * ExactField({{{0, 0, c.sourceDepth}, 1}}, x, c.freq);
+        },
+        false, [](Vec) { return true; },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, 'G', 401, 89.5, 41, 20, 26000);
+            bhc::extsetup_sbp(params, (int32_t)n);
+            for(size_t i = 0; i < n; ++i) {
+                params.sbp->SrcBmPat[2 * i]     = (real)angles[i];
+                params.sbp->SrcBmPat[2 * i + 1] = (real)levels[i];
+            }
+            params.sbp->SBPIndB = inDB;
+            SetNonReflecting(params, params.Bdry->Top.hs);
+            SetNonReflecting(params, params.Bdry->Bot.hs);
+        });
+}
+
+template<bool O3D, bool R3D> static void TestPattern()
+{
+    TestPattern<O3D, R3D>(
+        "all angles", {-180, -30, 0, 30, 180}, {-3, 0, -12, 0, 3}, true);
+    TestPattern<O3D, R3D>("narrow maximum", {-20, 0, 20}, {0.1, 1, 0.1}, false);
+    TestPattern<O3D, R3D>("narrow minimum", {-20, 0, 20}, {0, -20, 0}, true);
+}
+
+/// In semi-coherent runs, each path contains the interference pattern of the source and
+/// its image above the surface, but the intensities of the paths are added.
+template<bool O3D, bool R3D> static void TestSemiCoherent(char type)
+{
+    Case c{10, 60, Range(500, 500, 30), {0}, Range(250, 250, 19)};
+    const double k = 2 * Pi * c.freq / SoundSpeed;
+    CheckIntensity<O3D, R3D>(
+        Name<O3D, R3D>("semi-coherent", type), 0.03, c,
+        [&](double r, double z) {
+            double sum = 0;
+            for(const Image &image : FlatImages(c.sourceDepth)) {
+                const double dz = z - image.x.z, distance = std::hypot(r, dz);
+                sum += 2
+                    * std::pow(std::sin(k * c.sourceDepth * dz / distance) / distance, 2);
+            }
+            return sum;
+        },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, type, 401, 89.5, 41, 20, 26000);
+        },
+        'S');
+}
+
 /// Direct path, and one reflection at a solid halfspace below or above the water. Its
-/// boundary is flat, but the normals are calculated differently if it is curvilinear.
+/// boundary is flat, but the normals are calculated differently if it is curvilinear. The
+/// reflection coefficients may also be given as a table.
 template<bool O3D, bool R3D> static void TestHalfspace(
-    const Solid &solid, bool top, bool curvilinear)
+    const Solid &solid, bool top, bool curvilinear, bool table = false)
 {
     const double height = 1000, rhoWater = 1.1;
     Case
@@ -732,7 +809,7 @@ template<bool O3D, bool R3D> static void TestHalfspace(
     const Image reflected{{0, 0, top ? -height : Depth + height}, 1};
     CheckExact<O3D, R3D>(
         Name<O3D, R3D>("reflection") + (top ? " below " : " above ") + solid.name
-            + (curvilinear ? ", curvilinear" : ""),
+            + (curvilinear ? ", curvilinear" : "") + (table ? ", table" : ""),
         0.01, c,
         [&](const Vec &x) {
             double angle
@@ -758,6 +835,26 @@ template<bool O3D, bool R3D> static void TestHalfspace(
             }
             SetNonReflecting(params, params.Bdry->Top.hs);
             SetNonReflecting(params, params.Bdry->Bot.hs);
+            if(table) {
+                const int32_t n = 901;
+                if(top) {
+                    bhc::extsetup_trc(params, n);
+                } else {
+                    bhc::extsetup_brc(params, n);
+                }
+                auto &coefs = top ? params.refl->top : params.refl->bot;
+                double last = 0;
+                for(int32_t i = 0; i < n; ++i) {
+                    const double angle = std::max(90.0 * i / (n - 1), 1e-6);
+                    Cpx r = ReflectionCoefficient(solid, rhoWater, angle * DegToRad);
+                    double phase = std::arg(r) / DegToRad;
+                    if(i > 0) phase = last + std::remainder(phase - last, 360);
+                    last       = phase;
+                    coefs.r[i] = {(real)angle, (real)std::abs(r), (real)phase};
+                }
+                coefs.inDegrees = true;
+                return;
+            }
             bhc::HSInfo &hs = top ? params.Bdry->Top.hs : params.Bdry->Bot.hs;
             hs.alphaR       = (real)solid.cp;
             hs.betaR        = (real)solid.cs;
@@ -1697,7 +1794,18 @@ int main()
                 TestHalfspace<true, false>(solid, top, curvilinear);
                 TestHalfspace<true, true>(solid, top, curvilinear);
             }
+            TestHalfspace<false, false>(solid, top, false, true);
+            TestHalfspace<true, false>(solid, top, false, true);
+            TestHalfspace<true, true>(solid, top, false, true);
         }
+    }
+    TestPattern<false, false>();
+    TestPattern<true, false>();
+    TestPattern<true, true>();
+    for(char type : {'G', 'g', 'b'}) {
+        TestSemiCoherent<false, false>(type);
+        TestSemiCoherent<true, false>(type);
+        TestSemiCoherent<true, true>(type);
     }
     TestComponents<false, false>();
     TestComponents<true, false>();
