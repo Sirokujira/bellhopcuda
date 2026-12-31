@@ -79,6 +79,16 @@ public:
             if(params.Bdry->Top.hs.Opt[5] == 'I') {
                 // option to trace a single beam
                 ENVFile.Read(a.iSingle);
+                if(a.iSingle == 0) {
+#ifdef BHC_LIMIT_FEATURES
+                    EXTERR("%s: Selected beam, iSingle not in [1, a.n]", FuncName);
+#else
+                    EXTWARN(
+                        "%s: iSingle = 0 (all beams) is not supported by "
+                        "BELLHOP/BELLHOP3D, but is supported by " BHC_PROGRAMNAME,
+                        FuncName);
+#endif
+                }
             }
             CheckCount(params, FuncName, a.n, 0);
             if(a.n == 0) EstimateNumAngles(params);
@@ -133,8 +143,12 @@ public:
             if(a.n > 1 && a.angles[a.n - 1] == a.angles[0]) {
                 EXTERR("%s: First and last beam take-off angle are identical", FuncName);
             }
-            if(params.Bdry->Top.hs.Opt[5] == 'I' && (a.iSingle < 1 || a.iSingle > a.n)) {
-                EXTERR("%s: Selected beam, iSingle not in [1, a.n]", FuncName);
+            // The angles may be replaced in Preprocess
+            const int32_t n = ReplaceWithTheta(params) ? params.Pos->Ntheta : a.n;
+            if(a.iSingle < 0 || a.iSingle > n) {
+                EXTERR(
+                    "%s: Selected beam, iSingle = %d not in [1, %d] (or 0 for all beams)",
+                    FuncName, a.iSingle, n);
             }
         }
     }
@@ -166,7 +180,7 @@ public:
 
         bool replaced = false;
         if constexpr(BEARING) {
-            if(GetInternal(params)->dim == 4 && !IsRayRun(params.Beam)) {
+            if(ReplaceWithTheta(params)) {
                 replaced = true;
                 // Nx2D CASE: beams must lie on rcvr radials--- replace beta with theta
                 PRTFile
@@ -184,14 +198,16 @@ public:
             }
         }
 
+        if(!replaced) {
+            // Already done if read from a file. If the user set up the angles, a
+            // duplicate beam would be counted twice.
+            [[maybe_unused]] bool dummy;
+            CheckFix360Sweep(
+                a.angles, a.n, dummy, a.inDegrees ? RL(360.0) : RL(2.0) * REAL_PI);
+            if(a.iSingle > a.n) a.iSingle = 1; // same direction as the removed one
+        }
+
         if(a.inDegrees) {
-            if(!replaced) {
-                // Already done if read from a file. If the user set up the angles, a
-                // duplicate beam would be counted twice.
-                [[maybe_unused]] bool dummy;
-                CheckFix360Sweep(a.angles, a.n, dummy);
-                if(a.iSingle > a.n) a.iSingle = 1; // same direction as the removed one
-            }
             // convert to radians
             for(int32_t i = 0; i < a.n; ++i) a.angles[i] *= DegRad;
             a.inDegrees = false;
@@ -219,6 +235,12 @@ private:
         else
             return params.Angles->alpha;
     }
+    /// In Nx2D, the bearings of the beams are those of the receivers, except in ray runs
+    static bool ReplaceWithTheta(const bhcParams<O3D> &params)
+    {
+        return BEARING && GetInternal(params)->dim == 4 && !IsRayRun(params.Beam);
+    }
+
     /**
      * automatically estimate n to use
      */

@@ -154,9 +154,9 @@ extern template BHC_API void extsetup_rayelevations<true>(
  * be exactly one bearing angle of 0.0; it is set up this way by default so you
  * never need to call this function. Note that in Nx2D mode, these angles are
  * replaced with the receiver bearing angles. Set params.Angles->beta.inDegrees
- * depending on whether you enter the data in degrees or radians. If the angles
- * are in degrees and the last one is the first one plus 360, it is removed by
- * run() etc. (changing params.Angles->beta.n), so that beam is not counted twice.
+ * depending on whether you enter the data in degrees or radians. If the last angle
+ * is the first one plus 360 degrees, it is removed by run() etc. (changing
+ * params.Angles->beta.n), so that beam is not counted twice.
  */
 template<bool O3D> void extsetup_raybearings(bhcParams<O3D> &params, int32_t n);
 extern template BHC_API void extsetup_raybearings<false>(

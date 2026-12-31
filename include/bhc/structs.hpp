@@ -300,8 +300,9 @@ struct Position {
 ////////////////////////////////////////////////////////////////////////////////
 
 struct AngleInfo {
-    int32_t n, iSingle;
-    real d; // angular spacing between beams
+    int32_t n;
+    int32_t iSingle; // Only trace this beam (the first one is 1), or 0 for all beams
+    real d;          // angular spacing between beams
     real *angles;
     bool inDegrees; // Angles in degrees, converted to radians at preprocess
 };
