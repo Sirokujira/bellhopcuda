@@ -193,6 +193,8 @@ differ from our Fortran version:
     beam has the wrong sign close to the critical angle.
   - The angle is relative to the horizontal, even if the boundary slopes.
   - The field may be NaN.
+  - The displacement itself counts as a step along the ray. With ray-centered beams, this
+    adds contributions to receivers which may be far away from the ray.
   - If the displacement makes neighboring rays cross, the phase is wrong by 180 degrees.
   - Rays are lost if they are displaced below a bottom which becomes shallower.
 - In 2D, the SSP is extrapolated if a boundary is outside of it, as in 3D and Nx2D.

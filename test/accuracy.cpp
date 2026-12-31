@@ -1826,7 +1826,9 @@ template<bool O3D, bool R3D> static void TestAlmostParallelRays()
 
 /// Each path from each source to each receiver has eigenrays: with hat beams, these are
 /// the two rays next to it (four in 3D). They end at the receiver.
-template<bool O3D, bool R3D> static void TestEigenrays(char type)
+/// displaced: the beams are displaced along the bottom when they are reflected. This
+/// changes their number and size, so this only checks that they end next to the receiver.
+template<bool O3D, bool R3D> static void TestEigenrays(char type, bool displaced = false)
 {
     Case c{10, 0, Range(1100, 1500, 5), {88, 178, 182}, {500, 2200}};
     if(!O3D) c.bearings = {0};
@@ -1844,11 +1846,19 @@ template<bool O3D, bool R3D> static void TestEigenrays(char type)
         Copy(sourceDepths, params.Pos->Sz);
         SetBeams(params, type, 281, maxAngle, 73, 36 * betaStep, 11000);
         params.Beam->RunType[0] = 'E';
+        if(displaced) {
+            bhc::HSInfo &hs         = params.Bdry->Bot.hs;
+            hs.bc                   = 'A';
+            hs.alphaR               = 1700;
+            hs.rho                  = 1.9;
+            params.Beam->RunType[6] = 'S';
+        }
         ok = bhc::run(params, outputs) && bhc::postprocess(params, outputs);
     }
 
     // Number of rays for source, bearing, range, depth, top and bottom reflections, down
     std::map<std::array<int32_t, 7>, int32_t> counts;
+    double beyond    = 0; // distance of the receiver from the last step, along the ray
     double distError = 0; // between ray and receiver, relative to the size of the beam
     const int32_t n  = ok ? outputs.eigen->neigen : 0;
     ok               = ok && n <= outputs.eigen->memsize && n == outputs.rayinfo->NRays;
@@ -1883,7 +1893,9 @@ template<bool O3D, bool R3D> static void TestEigenrays(char type)
             const double tH = Dot(d, stepH) / Dot(stepH, stepH);
             if(!(tH > -0.001 && tH < 1.001)) distError = INFINITY;
         } else {
-            t = std::min(std::max(t, 0.0), 1.0);
+            const double nearest = std::min(std::max(t, 0.0), 1.0);
+            beyond = std::max(beyond, std::abs(t - nearest) * std::sqrt(Dot(step, step)));
+            t      = nearest;
         }
         const Vec miss  = Add(d, -t, step);
         double image    = sourceDepths[hit.isz];
@@ -1937,13 +1949,20 @@ template<bool O3D, bool R3D> static void TestEigenrays(char type)
     }
     bhc::finalize(params, outputs);
     char what[200];
+    if(displaced) {
+        std::snprintf(
+            what, sizeof(what), "%d eigenrays, up to %.1f m beyond the receiver", n,
+            beyond);
+        Check(ok && beyond < 1, Name<O3D, R3D>("displaced eigenrays", type), what);
+        return;
+    }
     std::snprintf(
         what, sizeof(what),
         "%d eigenrays, wrong number for %d of %d paths, distance to receiver %.2f beams",
         n, wrong, paths, distError);
     Check(
         // The hat beams of hit receivers extend to the neighboring rays
-        ok && wrong == 0 && distError < (hat ? 1.01 : 4.04),
+        ok && wrong == 0 && beyond < 1 && distError < (hat ? 1.01 : 4.04),
         Name<O3D, R3D>("eigenrays", type), what);
 }
 
@@ -2328,6 +2347,10 @@ int main()
         TestEigenrays<false, false>(type);
         TestEigenrays<true, false>(type);
         TestEigenrays<true, true>(type);
+        if(type != 'g' && type != 'b') continue;
+        TestEigenrays<false, false>(type, true);
+        TestEigenrays<true, false>(type, true);
+        TestEigenrays<true, true>(type, true);
     }
     for(char type : {'G', 'g'}) {
         TestArrivalPaths<false, false>(type);
