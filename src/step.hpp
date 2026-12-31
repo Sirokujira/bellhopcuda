@@ -33,7 +33,7 @@ namespace bhc {
 
 /**
  * interface crossing in depth
- * LP: 3D only:
+ * LP: 3D only with BHC_MATCH_FORTRAN:
  * Step reduction is not done for the top or bottom layer
  * Instead the SSP is extrapolated
  * This prevents problems when the boundaries are outside the domain of the SSP
@@ -42,9 +42,15 @@ template<bool O3D> HOST_DEVICE inline void DepthInterfaceCrossing(
     bool stepTo, real &hInt, VEC23<O3D> &x, const VEC23<O3D> &x0, const VEC23<O3D> &urayt,
     const SSPSegState &iSeg0, const SSPStructure *ssp, int32_t &snapDim)
 {
+#ifdef BHC_MATCH_FORTRAN
+    constexpr bool extrapolate = O3D;
+#else
+    // Otherwise, rays outside the SSP would only make infinitesimal steps
+    constexpr bool extrapolate = true;
+#endif
     if(!stepTo) hInt = REAL_MAX;
     if(STD::abs(DEP(urayt)) > REAL_EPSILON) {
-        if(ssp->z[iSeg0.z] > DEP(x) && (!O3D || iSeg0.z > 0)) {
+        if(ssp->z[iSeg0.z] > DEP(x) && (!extrapolate || iSeg0.z > 0)) {
             hInt = (ssp->z[iSeg0.z] - DEP(x0)) / DEP(urayt);
 #ifdef STEP_DEBUGGING
             printf(
@@ -59,7 +65,8 @@ template<bool O3D> HOST_DEVICE inline void DepthInterfaceCrossing(
                 printf("to %20.17f %20.17f\n", x.x, x.y);
 #endif
             }
-        } else if(ssp->z[iSeg0.z + 1] < DEP(x) && (!O3D || iSeg0.z + 1 < ssp->Nz - 1)) {
+        } else if(
+            ssp->z[iSeg0.z + 1] < DEP(x) && (!extrapolate || iSeg0.z + 1 < ssp->Nz - 1)) {
             hInt = (ssp->z[iSeg0.z + 1] - DEP(x0)) / DEP(urayt);
 #ifdef STEP_DEBUGGING
             printf(

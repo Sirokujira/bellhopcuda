@@ -192,6 +192,10 @@ differ from our Fortran version:
   - The angle is relative to the horizontal, even if the boundary slopes.
   - The field may be NaN.
   - If the displacement makes neighboring rays cross, the phase is wrong by 180 degrees.
+  - Rays are lost if they are displaced below a bottom which becomes shallower.
+- In 2D, the SSP is extrapolated if a boundary is outside of it, as in 3D and Nx2D.
+  Otherwise, rays would get stuck there. (For the bottom, there is only a warning if the
+  depths are different.)
 - For hexahedral SSPs, the densities and attenuations in the environmental file are
   interpolated to the depths of the `.ssp` file. The Fortran version uses those of the
   first point for the first depth etc., even if the depths are different, and doesn't set
