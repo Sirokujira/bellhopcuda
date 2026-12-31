@@ -463,8 +463,9 @@ template<bool O3D, bool R3D> HOST_DEVICE inline bool RayTerminate(
     const rayPt<R3D> &point, int32_t &Nsteps, int32_t is, const VEC23<O3D> &xs,
     const int32_t &iSmallStepCtr, real &DistBegTop, real &DistBegBot,
     const real &DistEndTop, const real &DistEndBot, int32_t MaxPointsPerRay,
-    const Origin<O3D, R3D> &org, [[maybe_unused]] const BdryInfo<O3D> *bdinfo,
-    const BeamStructure<O3D> *Beam, ErrState *errState)
+    const Origin<O3D, R3D> &org, [[maybe_unused]] const BdryState<O3D> &bds,
+    [[maybe_unused]] const BdryInfo<O3D> *bdinfo, const BeamStructure<O3D> *Beam,
+    ErrState *errState)
 {
     bool leftbox, escapedboundaries, toomanysmallsteps;
     if constexpr(O3D) {
@@ -502,8 +503,17 @@ template<bool O3D, bool R3D> HOST_DEVICE inline bool RayTerminate(
         // Rays which are almost parallel to the boundary may be outside due to rounding
         minDist = -BdryRoundingError<O3D>(point.x, Beam);
 #endif
-        escapedboundaries = (DistBegTop < minDist && DistEndTop < minDist)
-            || (DistBegBot < minDist && DistEndBot < minDist);
+        bool escapedTop = DistBegTop < minDist && DistEndTop < minDist;
+        bool escapedBot = DistBegBot < minDist && DistEndBot < minDist;
+#ifndef BHC_MATCH_FORTRAN
+        if(Beam->Type[3] == 'S') {
+            // Where the slope of the boundary changes, the displacement can move the ray
+            // out of the ocean. It comes back, as it does in 3D.
+            escapedTop = escapedTop && glm::dot(point.t, bds.top.n) >= RL(0.0);
+            escapedBot = escapedBot && glm::dot(point.t, bds.bot.n) >= RL(0.0);
+        }
+#endif
+        escapedboundaries = escapedTop || escapedBot;
         toomanysmallsteps = false; // LP: The small step counter is never checked in 2D.
     }
     bool lostenergy = point.Amp < FL(0.005);
@@ -590,7 +600,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void MainRayMode(
         is += (twoSteps ? 2 : 1);
         if(RayTerminate<O3D, R3D>(
                ray[is], Nsteps, is, xs, iSmallStepCtr, DistBegTop, DistBegBot, DistEndTop,
-               DistEndBot, MaxPointsPerRay, org, bdinfo, Beam, errState))
+               DistEndBot, MaxPointsPerRay, org, bds, bdinfo, Beam, errState))
             break;
     }
 }
@@ -658,7 +668,7 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void MainFieldMode
         }
         if(RayTerminate<O3D, R3D>(
                point0, Nsteps, is, xs, iSmallStepCtr, DistBegTop, DistBegBot, DistEndTop,
-               DistEndBot, MaxN, org, bdinfo, Beam, errState))
+               DistEndBot, MaxN, org, bds, bdinfo, Beam, errState))
             break;
     }
 

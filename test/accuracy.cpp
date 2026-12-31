@@ -1749,6 +1749,62 @@ template<bool O3D, bool R3D> static void TestAlmostParallelRays()
     }
 }
 
+/// Rays must not end or get stuck before the end of the box
+template<bool O3D, bool R3D> static void CheckRaysReachEnd(
+    const std::string &name, const Setup<O3D> &setup)
+{
+    int32_t lost = 0, count = 0;
+    size_t maxPoints = 0;
+    for(double alpha = 16; alpha <= 26; alpha += 0.5) {
+        std::vector<RayPoint> ray = TraceRay<O3D, R3D>(setup, alpha * DegToRad, 0);
+        if(ray.empty() || !(ray.back().x.x >= 19999) || ray.back().reflections == 0) {
+            ++lost;
+        }
+        maxPoints = std::max(maxPoints, ray.size());
+        ++count;
+    }
+    char what[100];
+    std::snprintf(
+        what, sizeof(what), "%d of %d lost, up to %d points", lost, count,
+        (int)maxPoints);
+    Check(lost == 0 && maxPoints < 4000, Name<O3D, R3D>(name), what);
+}
+
+template<bool O3D, bool R3D> static void TestRaysReachEnd()
+{
+    using Params = bhc::bhcParams<O3D>;
+    const std::vector<double> ends{-25000, 25000};
+    // The bottom is deeper than the last point of the SSP
+    CheckRaysReachEnd<O3D, R3D>("rays outside the SSP", [&](Params &params) {
+        SetBoundary(params, true, ends, ends, [](double, double) { return -500; });
+        SetBoundary(params, false, ends, ends, [](double, double) {
+            return Depth + 500;
+        });
+        params.Bdry->Top.hs.Depth = params.ssp->z[0] = -500;
+        params.ssp->dirty                            = true;
+        params.Bdry->Bot.hs.Depth                    = (real)(Depth + 500);
+    });
+    // Rays are displaced to the other side of a change of slope
+    CheckRaysReachEnd<O3D, R3D>("displacement at a change of slope", [&](Params &params) {
+        const double depth = 5000, x0 = 9500;
+        SetBoundary(params, true, ends, ends, [](double, double) { return 0; });
+        SetBoundary(params, false, {ends[0], x0, ends[1]}, ends, [&](double x, double) {
+            return depth - 0.1 * std::max(x - x0, 0.0);
+        });
+        params.Bdry->Bot.hs.Depth = params.ssp->z[params.ssp->NPts - 1] = (real)depth;
+        params.ssp->dirty                                               = true;
+        params.freqinfo->freq0                                          = 10;
+        bhc::HSInfo &hs = params.Bdry->Bot.hs;
+        hs.bc           = 'A';
+        hs.alphaR       = 2500;
+        hs.betaR = hs.betaI = 0;
+        hs.alphaI           = (real)0.1;
+        hs.rho              = 2;
+
+        params.Beam->RunType[6] = 'S';
+    });
+}
+
 /// The ray is reflected several times by slopes which are not in its direction. In Nx2D,
 /// it comes back to the source.
 template<bool O3D, bool R3D> static void TestNeighborRays()
@@ -2082,6 +2138,9 @@ int main()
     TestNeighborRays<false, false>();
     TestNeighborRays<true, false>();
     TestNeighborRays<true, true>();
+    TestRaysReachEnd<false, false>();
+    TestRaysReachEnd<true, false>();
+    TestRaysReachEnd<true, true>();
     TestAlmostParallelRays<false, false>();
     TestAlmostParallelRays<true, false>();
     TestAlmostParallelRays<true, true>();
