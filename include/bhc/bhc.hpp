@@ -396,6 +396,8 @@ extern template BHC_API bool writeout<true, true>(
  * (e.g number of sources) contradict the state in params, params will be
  * updated to match the output file. However, if there are major
  * incompatibilities such as dimensionality or run type, errors will be thrown.
+ * For eigenrays, the file only contains the rays (outputs.rayinfo), not which receivers
+ * they belong to, so outputs.eigen will be empty.
  *
  * You can pass nullptr for FileRoot to read from output files relative to the
  * same FileRoot that the environment file was originally loaded from.

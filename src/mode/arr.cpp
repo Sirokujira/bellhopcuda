@@ -18,6 +18,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 */
 #include "arr.hpp"
 #include "../common_run.hpp"
+#include "../module/szrz.hpp"
 
 namespace bhc { namespace mode {
 
@@ -298,10 +299,12 @@ template<bool O3D, bool R3D> void ReadOutArrivals(
     LDIFile AARRFile(GetInternal(params));
     UnformattedIFile BARRFile(GetInternal(params));
     switch(params.Beam->RunType[0]) {
+    case 'V': // ascii arrivals and eigenrays
     case 'A': // arrivals calculation, ascii
         isAscii = true;
         AARRFile.open(std::string(FileRoot) + ".arr");
         break;
+    case 'v': // binary arrivals and eigenrays
     case 'a': // arrivals calculation, binary
         isAscii = false;
         BARRFile.open(std::string(FileRoot) + ".arr");
@@ -334,9 +337,16 @@ template<bool O3D, bool R3D> void ReadOutArrivals(
         }
     }
 
-    float tempf;
-    ReadArrivalsValue(AARRFile, BARRFile, isAscii, tempf, true);
-    params.freqinfo->freq0 = tempf;
+    if(isAscii) {
+        LIST(AARRFile);
+        AARRFile.Read(params.freqinfo->freq0);
+    } else {
+        float tempf;
+        BARRFile.rec();
+        BARRFile.read(tempf);
+        // Don't round it if it is the same
+        if((float)params.freqinfo->freq0 != tempf) params.freqinfo->freq0 = tempf;
+    }
 
     if constexpr(O3D) {
         ReadArrivalsArray(
@@ -358,11 +368,10 @@ template<bool O3D, bool R3D> void ReadOutArrivals(
             "receiver theta-coordinates");
     }
 
-    if(IsIrregularGrid(params.Beam)) {
-        EXTERR("Arrivals readout (and actually writeout) is not compatible with "
-               "irregular grid");
-    }
-    Pos->NRz_per_range = Pos->NRz;
+    // The files are in m, but the environment file may not have been preprocessed yet
+    Pos->SxSyInKm = Pos->RrInKm = false;
+    module::SzRz<O3D> szrz;
+    szrz.Preprocess(params); // sets NRz_per_range
     Arr<O3D, R3D> arrmode;
     arrmode.Preprocess(params, outputs);
 

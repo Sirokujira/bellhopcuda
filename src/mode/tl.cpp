@@ -342,6 +342,8 @@ template<bool O3D, bool R3D> void ReadOutTL(
     DIFREC(SHDFile, 9);
     DIFREAD(SHDFile, Pos->Rr, Pos->NRr * sizeof(Pos->Rr[0]));
 
+    // The files are in m, but the environment file may not have been preprocessed yet
+    Pos->SxSyInKm = Pos->RrInKm = false;
     module::SzRz<O3D> szrz;
     szrz.Preprocess(params); // sets NRz_per_range
     TL<O3D, R3D> tl;

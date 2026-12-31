@@ -538,6 +538,11 @@ template<bool O3D, bool R3D> bool readout(
         if(FileRoot == nullptr) { FileRoot = GetInternal(params)->FileRoot.c_str(); }
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
         FreeOutputs(params, outputs);
+        if(IsAlsoEigenraysRun(params.Beam)) {
+            // First, as the arrivals may use all of the remaining memory
+            mode::Eigen<O3D, R3D> E1;
+            E1.Readout(params, outputs, FileRoot);
+        }
         mo->Readout(params, outputs, FileRoot);
         module::ModulesList<O3D> modules;
         for(auto *m : modules.list()) m->Validate(params);

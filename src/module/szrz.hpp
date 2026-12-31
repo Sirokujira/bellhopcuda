@@ -32,8 +32,9 @@ public:
 
     virtual void Init(bhcParams<O3D> &params) const override
     {
-        params.Pos->Sz = nullptr;
-        params.Pos->Rz = nullptr;
+        params.Pos->Sz            = nullptr;
+        params.Pos->Rz            = nullptr;
+        params.Pos->NRz_per_range = 0;
     }
     virtual void SetupPre(bhcParams<O3D> &params) const override
     {
