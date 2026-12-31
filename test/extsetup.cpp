@@ -380,6 +380,35 @@ static void TestFrequency()
     bhc::finalize(params, outputs);
 }
 
+/// If the first and last bearing are the same direction, that beam only counts once, no
+/// matter what the angles are rounded to
+static void TestFullCircle()
+{
+    auto setup = [](int32_t n, bool inDegrees, real first) {
+        return [=](bhc::bhcParams<true> &params) {
+            BaseSetup(params);
+            bhc::extsetup_raybearings(params, n);
+            Fill(params.Angles->beta.angles, n, first, 10);
+            params.Angles->beta.inDegrees = inDegrees;
+            if(inDegrees) return;
+            for(int32_t i = 0; i < n; ++i) {
+                params.Angles->beta.angles[i] *= (real)(3.14159265358979323846 / 180.0);
+            }
+        };
+    };
+    for(real first : {(real)-180, (real)-177.3, (real)-3.1}) {
+        Result once = Run<true, true>(nullptr, setup(36, true, first), nullptr);
+        for(bool inDegrees : {true, false}) {
+            Result twice = Run<true, true>(nullptr, setup(37, inDegrees, first), nullptr);
+            const double diff = Difference(once, twice);
+            Check(
+                once.ok && twice.ok && diff < 1e-2, "full_circle",
+                std::string(inDegrees ? "degrees" : "radians") + " from "
+                    + std::to_string(first) + " (" + std::to_string(diff) + ")");
+        }
+    }
+}
+
 /// Values which are not valid must give an error, not a wrong result
 template<bool O3D> static void TestInvalid(
     const std::string &name, const std::string &message, const Setup<O3D> &setup)
@@ -424,6 +453,14 @@ static void TestInvalidValues()
         bhc::extsetup_raybearings(params, 1);
         params.Angles->beta.angles[0] = nan;
     });
+    for(int32_t i : {-1, 102}) {
+        TestInvalid<false>("selected beam", "Selected beam, iSingle", [&](P2 &params) {
+            params.Angles->alpha.iSingle = i;
+        });
+        TestInvalid<true>("selected bearing", "Selected beam, iSingle", [&](P3 &params) {
+            params.Angles->beta.iSingle = i;
+        });
+    }
     TestInvalid<true>("receiver bearing", " is invalid", [&](P3 &params) {
         bhc::extsetup_rcvrbearings(params, 1);
         params.Pos->theta[0] = nan;
@@ -651,6 +688,12 @@ int main()
 {
     std::cout << std::unitbuf;
 
+    auto singleBeam = [](auto &params) { params.Angles->alpha.iSingle = 40; };
+    Test<false, false>("single_beam", singleBeam);
+    Test<true, true>("single_elevation_3d", singleBeam);
+    Test<true, false>("single_bearing_nx2d", [](bhc::bhcParams<true> &params) {
+        params.Angles->beta.iSingle = 2; // of the receiver bearings
+    });
     Test<false, false>("sbp", [](bhc::bhcParams<false> &params) {
         bhc::extsetup_sbp(params, 3);
         const real pat[] = {-180, -20, 0, 0, 180, -20};
@@ -785,6 +828,7 @@ int main()
     TestDepth<true, true>();
     TestDepth<true, false>();
     TestFrequency();
+    TestFullCircle();
     TestInvalidValues();
     TestBoundaryExtension();
     TestIrregularGrid();

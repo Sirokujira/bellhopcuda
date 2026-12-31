@@ -312,16 +312,21 @@ template<typename REAL> HOST_DEVICE inline bool monotonic(
 
 /**
  * mbp: full 360-degree sweep? remove duplicate angle/beam
+ * fullCircle: 360, or 2 pi if the angles are in radians
  */
 template<typename REAL> HOST_DEVICE inline void CheckFix360Sweep(
-    const REAL *angles, int32_t &n, bool &removed)
+    const REAL *angles, int32_t &n, bool &removed, REAL fullCircle = RL(360.0))
 {
     CHECK_REAL_T();
+    if(n <= 1) return;
+    REAL rem = STD::abs(STD::fmod(angles[n - 1] - angles[0], fullCircle));
+#ifndef BHC_MATCH_FORTRAN
+    // Due to rounding, the difference may be slightly less than the full circle.
+    rem = bhc::min(rem, fullCircle - rem);
+#endif
     // LP: Changed from (the FORTRAN equivalent of) REAL_MINPOS, see Fortran
     // version readme.
-    if(n > 1
-       && STD::abs(STD::fmod(angles[n - 1] - angles[0], FL(360.0)))
-           < FL(10.0) * spacing(RL(360.0))) {
+    if(rem < FL(10.0) * spacing(fullCircle)) {
         --n;
         removed = true;
     }

@@ -120,6 +120,11 @@ public:
         params.Bdry->Top.hs.Opt[1] = params.Bdry->Top.hs.bc;
         params.Bdry->Top.hs.Opt[2] = params.ssp->AttenUnit[0];
         params.Bdry->Top.hs.Opt[3] = params.ssp->AttenUnit[1];
+        if(params.Bdry->Top.hs.Opt[5] == ' '
+           && (params.Angles->alpha.iSingle > 0
+               || (O3D && params.Angles->beta.iSingle > 0))) {
+            params.Bdry->Top.hs.Opt[5] = 'I'; // Otherwise, iSingle is not written
+        }
 
         // SSP approximation options
 
