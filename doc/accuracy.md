@@ -178,6 +178,10 @@ differ from our Fortran version:
 - If the source beam pattern (`.sbp`) doesn't cover the angles of all rays, the level of
   its first or last angle is used outside. The Fortran version extrapolates the amplitude
   linearly, so it can become large, or negative, in which case the rays are lost.
+- In 3D, the amplitude is proportional to the square root of the sound speeds at the
+  source and at the receiver, as in 2D and in the exact solution. The Fortran version uses
+  the sound speed at the receiver instead, so the pressure is too high or low by the
+  square root of the ratio of the two (e.g. 1 % from 1500 to 1530 m/s).
 - The size and shape of the beams match the distances between neighboring rays. (The
   paths of the rays only change if a boundary is curvilinear.) Our Fortran version has
   these errors when rays are reflected, or the gradient of the sound speed changes:

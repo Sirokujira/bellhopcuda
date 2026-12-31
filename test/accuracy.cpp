@@ -403,6 +403,78 @@ template<bool O3D, bool R3D> static void TestGradient(
     }
 }
 
+/// The sound speed is a linear function of all coordinates. The boundaries absorb
+/// everything.
+template<bool O3D, bool R3D> static void TestHorizontalGradient(
+    char type, const Vec &gradient, double bearing, double tolerance)
+{
+    Case c{50, 2500, Range(500, 500, 20), {bearing}, Range(500, 500, 9)};
+    const Vec &g   = gradient;
+    const double G = std::sqrt(g.x * g.x + g.y * g.y + g.z * g.z);
+    auto speed     = [&](double x, double y, double z) {
+        return SoundSpeed + g.x * x + g.y * y + g.z * (z - c.sourceDepth);
+    };
+    char name[100];
+    std::snprintf(
+        name, sizeof(name), "gradient (%g, %g, %g), bearing %g,", g.x, g.y, g.z, bearing);
+    CheckExact<O3D, R3D>(
+        Name<O3D, R3D>(name, type), tolerance, c,
+        [&](const Vec &x) {
+            const double dz = x.z - c.sourceDepth, r2 = x.x * x.x + x.y * x.y;
+            const double d2 = r2 + dz * dz, r = std::sqrt(r2);
+            const double c2 = SoundSpeed * speed(x.x, x.y, x.z);
+            const double gt = std::acosh(1 + G * G * d2 / (2 * c2));
+            double amp      = G / (std::sqrt(c2) * std::sinh(gt));
+            if(!R3D) {
+                // Here, the sound speed depends on the range instead of x and y, so the
+                // rays only diverge sideways in proportion to the range. This is the
+                // direction of the ray at the source.
+                const double f    = d2 / (2 * SoundSpeed);
+                const double tr   = r + f * (g.x * x.x + g.y * x.y) / r;
+                const double tz   = dz + f * g.z;
+                const double cosA = tr / std::hypot(tr, tz);
+                amp *= std::sqrt(cosA / (r * amp) * std::sqrt(c2) / SoundSpeed);
+            }
+            return std::polar(amp, -2 * Pi * c.freq * gt / G);
+        },
+        false, [](Vec) { return true; },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, type, R3D ? 401 : 1601, 85, 41, 10, 11000);
+            params.Beam->deltas = 100;
+            const std::vector<double> x{-12000, -3100, 2700, 12000},
+                z            = Range(0, 1250, 5);
+            const int32_t nx = (int32_t)x.size(), nz = (int32_t)z.size();
+            if constexpr(O3D) {
+                bhc::extsetup_ssp_hexahedral(params, nx, nx, nz);
+                Copy(x, params.ssp->Seg.x);
+                Copy(x, params.ssp->Seg.y);
+                Copy(z, params.ssp->Seg.z);
+                for(int32_t i = 0; i < nx * nx * nz; ++i) {
+                    params.ssp->cMat[i] = (real)
+                        speed(x[i / nz / nx], x[i / nz % nx], z[i % nz]);
+                }
+            } else {
+                bhc::extsetup_ssp_quad(params, nz, nx);
+                Copy(x, params.ssp->Seg.r);
+                Copy(z, params.ssp->z);
+                for(int32_t i = 0; i < nz * nx; ++i) {
+                    params.ssp->cMat[i] = (real)speed(x[i % nx], 0, z[i / nx]);
+                }
+            }
+            params.ssp->rangeInKm     = false;
+            params.ssp->dirty         = true;
+            params.Bdry->Bot.hs.Depth = (real)Depth;
+            bhc::extsetup_trc(params, 2);
+            bhc::extsetup_brc(params, 2);
+            for(auto *coefs : {&params.refl->top, &params.refl->bot}) {
+                coefs->r[0]      = {0, 0, 0};
+                coefs->r[1]      = {90, 0, 0};
+                coefs->inDegrees = true;
+            }
+        });
+}
+
 /// The intensities of all paths are summed up. The result must not depend on how much the
 /// beams overlap.
 template<bool O3D, bool R3D> static void TestIncoherent(
@@ -1717,14 +1789,20 @@ int main()
     TestGradient<true, false>('C', 0.075, 'W');
     TestGradient<true, false>('R', 0.025, 'W');
     TestGradient<true, false>('S', 0.04);
-    TestGradient<true, true>('G', 0.025);
+    for(char type : {'G', 'g'}) {
+        TestHorizontalGradient<false, false>(type, {-0.02, 0, 0.03}, 0, 0.02);
+        TestHorizontalGradient<true, false>(type, {0.012, 0.016, 0.03}, 53.13, 0.02);
+        TestHorizontalGradient<true, true>(type, {0.02, 0, 0}, 0, 0.01);
+        TestHorizontalGradient<true, true>(type, {-0.02, 0.01, 0.02}, 5, 0.01);
+    }
+    TestGradient<true, true>('G', 0.01);
     TestGradient<true, true>('B', 0.04);
-    TestGradient<true, true>('g', 0.025);
+    TestGradient<true, true>('g', 0.01);
     TestGradient<true, true>('b', 0.04);
     for(char ssp : {'N', 'P', 'S', 'Q'}) TestGradient<false, false>('G', 0.02, 'M', ssp);
     for(char ssp : {'N', 'P', 'S', 'H'}) {
         TestGradient<true, false>('G', 0.02, 'M', ssp);
-        TestGradient<true, true>('G', 0.03, 'M', ssp);
+        TestGradient<true, true>('G', 0.01, 'M', ssp);
     }
     TestWedge2D('G', 0.09);
     TestWedge2D('B', 0.14);
