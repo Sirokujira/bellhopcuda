@@ -443,6 +443,17 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline bool RayUpdate(
             org, ssp, iSeg, errState);
         // Incrementing bounce count moved to Reflect
         x_o = RayToOceanX(point2.x, org);
+#ifndef BHC_MATCH_FORTRAN
+        if(point2.x != point1.x) {
+            // The displacement may have moved the ray to another segment. Otherwise, the
+            // next step would start outside of the segment.
+            t_o = RayToOceanT(point2.t, org);
+            GetBdrySeg<O3D>(
+                x_o, t_o, bds.top, &bdinfo->top, Bdry.Top, true, false, errState);
+            GetBdrySeg<O3D>(
+                x_o, t_o, bds.bot, &bdinfo->bot, Bdry.Bot, false, false, errState);
+        }
+#endif
         Distances<O3D>(
             x_o, bds.top.x, bds.bot.x, bds.top.n, bds.bot.n, DistEndTop, DistEndBot);
         return true;
