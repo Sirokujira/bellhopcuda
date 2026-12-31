@@ -39,6 +39,26 @@ template<bool R3D> HOST_DEVICE inline bool IsSecondStepOfPair(
 }
 
 /**
+ * Weighted mean of two azimuth angles in degrees. The mean of 175 and -180 is close to
+ * 180, not 0.
+ */
+HOST_DEVICE inline float MeanAzimAngle(float w1, float angle1, float w2, float angle2)
+{
+#ifndef BHC_MATCH_FORTRAN
+    if(STD::abs(angle1 - angle2) > 180.0f) {
+        if(angle1 < angle2) {
+            angle1 += 360.0f;
+        } else {
+            angle2 += 360.0f;
+        }
+        float mean = w1 * angle1 + w2 * angle2;
+        return mean > 180.0f ? mean - 360.0f : mean;
+    }
+#endif
+    return w1 * angle1 + w2 * angle2;
+}
+
+/**
  * Adds the amplitude and delay for an ARRival into a matrix of same.
  * Extra logic included to keep only the strongest arrivals.
  */
@@ -108,12 +128,12 @@ template<bool R3D> HOST_DEVICE inline void AddArr(
             baseArr[Nt - 1].a            = AmpTot;
             baseArr[Nt - 1].SrcDeclAngle = w1 * baseArr[Nt - 1].SrcDeclAngle
                 + w2 * (float)rinit.SrcDeclAngle;
-            baseArr[Nt - 1].SrcAzimAngle = w1 * baseArr[Nt - 1].SrcAzimAngle
-                + w2 * (float)rinit.SrcAzimAngle;
+            baseArr[Nt - 1].SrcAzimAngle = MeanAzimAngle(
+                w1, baseArr[Nt - 1].SrcAzimAngle, w2, (float)rinit.SrcAzimAngle);
             baseArr[Nt - 1].RcvrDeclAngle = w1 * baseArr[Nt - 1].RcvrDeclAngle
                 + w2 * (float)RcvrDeclAngle;
-            baseArr[Nt - 1].RcvrAzimAngle = w1 * baseArr[Nt - 1].RcvrAzimAngle
-                + w2 * (float)RcvrAzimAngle;
+            baseArr[Nt - 1].RcvrAzimAngle = MeanAzimAngle(
+                w1, baseArr[Nt - 1].RcvrAzimAngle, w2, (float)RcvrAzimAngle);
         }
 
     } else {

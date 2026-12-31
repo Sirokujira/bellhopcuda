@@ -325,10 +325,51 @@ template<bool O3D, bool R3D> static void TestFlat(
         });
 }
 
+/// Sound speed as a function of the depth, given at many depths, as type N doesn't
+/// interpolate it linearly. For types Q and H, it is also given at several ranges. None
+/// of the depths is that of the source, where horizontal rays would need shorter steps.
+template<bool O3D> static void SetSoundSpeed(
+    bhc::bhcParams<O3D> &params, char type, const std::function<double(double)> &speed)
+{
+    const std::vector<double> z = Range(0, Depth / 99, 100), x{-20000, 3000, 20000};
+    const int32_t nz = (int32_t)z.size(), nx = (int32_t)x.size();
+    if constexpr(O3D) {
+        if(type == 'H') {
+            bhc::extsetup_ssp_hexahedral(params, nx, nx, nz);
+            Copy(x, params.ssp->Seg.x);
+            Copy(x, params.ssp->Seg.y);
+            Copy(z, params.ssp->Seg.z);
+            for(int32_t i = 0; i < nx * nx * nz; ++i) {
+                params.ssp->cMat[i] = (real)speed(z[i % nz]);
+            }
+        }
+    } else if(type == 'Q') {
+        bhc::extsetup_ssp_quad(params, nz, nx);
+        Copy(x, params.ssp->Seg.r);
+        Copy(z, params.ssp->z);
+        for(int32_t i = 0; i < nz * nx; ++i) {
+            params.ssp->cMat[i] = (real)speed(z[i / nx]);
+        }
+    }
+    if(std::strchr("HQ", type) == nullptr) {
+        params.ssp->Type = type;
+        params.ssp->NPts = nz;
+        Copy(z, params.ssp->z);
+        for(int32_t i = 0; i < nz; ++i) {
+            params.ssp->alphaR[i] = (real)speed(z[i]);
+            params.ssp->betaR[i] = params.ssp->alphaI[i] = params.ssp->betaI[i] = 0;
+            params.ssp->rho[i]                                                  = 1;
+        }
+    }
+    params.ssp->rangeInKm     = false;
+    params.ssp->dirty         = true;
+    params.Bdry->Bot.hs.Depth = (real)Depth;
+}
+
 /// The sound speed is a linear function of the depth, and there are no reflections. The
 /// rays are circles, and many of them turn around at some depth.
 template<bool O3D, bool R3D> static void TestGradient(
-    char type, double tolerance, char width = 'M')
+    char type, double tolerance, char width = 'M', char sspType = 'C')
 {
     Case c{50, 1500, Range(500, 500, 20), {0}, Range(250, 250, 19)};
     for(double gradient : {0.05, -0.05}) {
@@ -336,6 +377,7 @@ template<bool O3D, bool R3D> static void TestGradient(
         std::string name
             = Name<O3D, R3D>(gradient > 0 ? "gradient +" : "gradient -", type);
         if(width != 'M') name += std::string(", width ") + width;
+        if(sspType != 'C') name += std::string(", sound speed ") + sspType;
         CheckExact<O3D, R3D>(
             name, tolerance, c,
             [&](const Vec &x) {
@@ -352,11 +394,7 @@ template<bool O3D, bool R3D> static void TestGradient(
                 SetBeams(params, type, 1601, 89, 41, 10, 11000);
                 params.Beam->Type[1] = width;
                 params.Beam->deltas  = 100;
-                params.ssp->Type     = 'C';
-                for(int32_t i = 0; i < params.ssp->NPts; ++i) {
-                    params.ssp->alphaR[i] = (real)speed(params.ssp->z[i]);
-                }
-                params.ssp->dirty = true;
+                SetSoundSpeed(params, sspType, speed);
                 SetNonReflecting(params, params.Bdry->Top.hs);
                 SetNonReflecting(params, params.Bdry->Bot.hs);
                 params.Bdry->Bot.hs.alphaR = (real)speed(Depth);
@@ -955,6 +993,99 @@ template<bool O3D, bool R3D> static void TestArrivals(char type)
     CheckSame(name, field, sum, 1e-3);
 }
 
+/// Each arrival in a flat ocean belongs to an image of the source. The bearings are
+/// between two beams, also where the angles jump from 180 to -180 degrees.
+template<bool O3D, bool R3D> static void TestArrivalPaths(char type)
+{
+    Case c{10, 1500, Range(1000, 1500, 5), {88, 178, 182}, {500, 2200}};
+    if(!O3D) c.bearings = {0};
+    const double maxAngle = 70, betaStep = 5;
+    bhc::bhcParams<O3D> params;
+    bhc::bhcOutputs<O3D, R3D> outputs;
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 100000000;
+    bool ok           = bhc::setup(init, params, outputs);
+    if(ok) {
+        SetPositions(params, c);
+        SetBeams(params, type, 281, maxAngle, 73, 36 * betaStep, 11000);
+        params.Beam->RunType[0] = 'A';
+        ok                      = bhc::run(params, outputs);
+    }
+
+    int32_t missing      = 0; // paths without arrivals
+    double timeError     = 0; // of the mean of the arrivals of each path, in s
+    double ampError      = 0; // of the sum of the arrivals of each path, relative
+    double declError     = 0; // of the mean of the arrivals of each path, in degrees
+    double azimError     = 0; // of any arrival, in degrees
+    size_t iReceiver     = 0;
+    const auto *arrivals = outputs.arrinfo;
+    for(double bearing : c.bearings) {
+        for(double z : c.depths) {
+            for(double r : c.ranges) {
+                if(!ok) break;
+                const bhc::Arrival *arr = &arrivals->Arr[iReceiver * arrivals->MaxNArr];
+                const int32_t n         = arrivals->NArr[iReceiver++];
+                for(int32_t i = 0; i < n; ++i) {
+                    if(!O3D) break;
+                    for(float angle : {arr[i].SrcAzimAngle, arr[i].RcvrAzimAngle}) {
+                        double e  = std::abs(std::remainder(angle - bearing, 360));
+                        azimError = std::max(azimError, e);
+                    }
+                }
+                for(int32_t bounces = 0; bounces < 4; ++bounces) {
+                    for(bool down : {false, true}) { // first direction
+                        if(bounces == 0 && down != (z > c.sourceDepth)) continue;
+                        double image = c.sourceDepth;
+                        bool atBot   = down;
+                        for(int32_t i = 0; i < bounces; ++i) {
+                            image = (atBot ? 2 * Depth : 0) - image;
+                            atBot = !atBot;
+                        }
+                        const double distance = std::hypot(r, z - image);
+                        const double angle    = std::atan2(z - image, r) / DegToRad;
+                        if(std::abs(angle) > maxAngle - 2) continue;
+                        const int32_t top = (bounces + (down ? 0 : 1)) / 2;
+                        double sum = 0, time = 0, source = 0, receiver = 0;
+                        for(int32_t i = 0; i < n; ++i) {
+                            if(arr[i].NTopBnc != top || arr[i].NBotBnc != bounces - top
+                               || (arr[i].SrcDeclAngle > 0) != down) {
+                                continue;
+                            }
+                            sum += arr[i].a;
+                            time += arr[i].a * arr[i].delay.real();
+                            source += arr[i].a * arr[i].SrcDeclAngle;
+                            receiver += arr[i].a * arr[i].RcvrDeclAngle;
+                        }
+                        if(sum == 0) {
+                            ++missing;
+                            continue;
+                        }
+                        double sourceAngle = std::abs(angle) * (down ? 1 : -1);
+                        ampError  = std::max(ampError, std::abs(sum * distance - 1));
+                        timeError = std::max(
+                            timeError, std::abs(time / sum - distance / SoundSpeed));
+                        declError = std::max(
+                            {declError, std::abs(source / sum - sourceAngle),
+                             std::abs(receiver / sum - angle)});
+                    }
+                }
+            }
+        }
+    }
+    bhc::finalize(params, outputs);
+    char what[200];
+    std::snprintf(
+        what, sizeof(what),
+        "%d paths missing, errors: time %.1e s, amplitude %.2f%%, declination %.3f, "
+        "azimuth %.1f degrees",
+        missing, timeError, 100 * ampError, declError, azimError);
+    Check(
+        // In 3D, the receivers are up to 3 degrees away from the center of the beams
+        ok && missing == 0 && timeError < (R3D ? 6e-3 : 3e-4) && ampError < 0.01
+            && declError < 0.05 && azimError <= (O3D ? betaStep + 0.01 : 0),
+        Name<O3D, R3D>("arrival paths", type), what);
+}
+
 /// Curvilinear bottom which only changes along x, or only along y
 template<bool R3D> static void TestSwappedXY(char type)
 {
@@ -1493,6 +1624,11 @@ int main()
     TestGradient<true, true>('B', 0.04);
     TestGradient<true, true>('g', 0.025);
     TestGradient<true, true>('b', 0.04);
+    for(char ssp : {'N', 'P', 'S', 'Q'}) TestGradient<false, false>('G', 0.02, 'M', ssp);
+    for(char ssp : {'N', 'P', 'S', 'H'}) {
+        TestGradient<true, false>('G', 0.02, 'M', ssp);
+        TestGradient<true, true>('G', 0.03, 'M', ssp);
+    }
     TestWedge2D('G', 0.09);
     TestWedge2D('B', 0.14);
     TestWedge2D('g', 0.002);
@@ -1598,6 +1734,11 @@ int main()
             TestIrregularGrid<true, true>(type);
             TestArrivals<true, true>(type);
         }
+    }
+    for(char type : {'G', 'g'}) {
+        TestArrivalPaths<false, false>(type);
+        TestArrivalPaths<true, false>(type);
+        TestArrivalPaths<true, true>(type);
     }
     for(char type : {'G', 'B', 'g', 'b'}) {
         TestSources<false>(type);
