@@ -1246,7 +1246,16 @@ template<typename CFG, bool O3D, bool R3D> HOST_DEVICE inline void InfluenceGeoC
 
     cpx delay    = point0.tau + s * dtau; // interpolated delay
     real cfactor = point1.c;
-    if constexpr(!R3D) cfactor = STD::sqrt(cfactor);
+    if constexpr(!R3D) {
+        cfactor = STD::sqrt(cfactor);
+    } else {
+#ifndef BHC_MATCH_FORTRAN
+        // qFinal is relative to the sound speed at the source c0, so the amplitude must
+        // be proportional to sqrt(c * c0) / c0. With c instead of sqrt(c * c0), swapping
+        // the source and the receiver would change the result.
+        cfactor = STD::sqrt(cfactor * inflray.c0);
+#endif
+    }
     real cnst = inflray.Ratio1 * cfactor * point1.Amp / STD::sqrt(STD::abs(qFinal));
     real w;
     if constexpr(R3D) {
