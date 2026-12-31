@@ -23,15 +23,18 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 // - At a receiver, it must not depend on which other receivers there are.
 // - It must not change if x and y are swapped.
 // - It must be the sum of the arrivals.
+// - Each path from a source to a receiver must have the right number of eigenrays.
 // Also, the size of the beams must match the distance between neighboring rays, and a
 // parabola must reflect the rays from its focus in the same direction.
 // Fails if the library was built with BHC_MATCH_FORTRAN.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 #include "testlib.hpp"
 
@@ -947,6 +950,78 @@ template<bool O3D, bool R3D> static void TestHalfspace(
         });
 }
 
+/// The boundary consists of sand and basalt, and the rays hit both close to the edge
+/// between them. In 3D and Nx2D, the edge may also be parallel to the x axis.
+template<bool O3D, bool R3D> static void TestTwoMaterials(
+    bool top, bool curvilinear, bool alongY = false)
+{
+    const Solid sand{"sand", 1700, 0, 0.5, 0, 1.9};
+    const Solid basalt{"basalt", 5250, 2500, 0.1, 0.2, 2.7};
+    const double height = 1000, edge = 4000, zb = top ? 0 : Depth,
+                 bearing = alongY ? 90 : 0;
+    Case
+        c{50,
+          top ? height : Depth - height,
+          Range(500, 250, 31),
+          {bearing},
+          Range(top ? 250 : Depth - 2000, 250, 8)};
+    const Image direct{{0, 0, c.sourceDepth}, 1};
+    const Image reflected{{0, 0, top ? -height : Depth + height}, 1};
+    // Range where the ray to x is reflected
+    auto reflection = [=](const Vec &x) {
+        return std::hypot(x.x, x.y) * height / (height + std::abs(x.z - zb));
+    };
+    CheckExact<O3D, R3D>(
+        Name<O3D, R3D>("two materials") + (top ? ", top" : ", bottom")
+            + (curvilinear ? ", curvilinear" : "") + (alongY ? ", along y" : ""),
+        0.005, c,
+        [&](const Vec &x) {
+            double angle
+                = std::atan2(std::abs(x.z - reflected.x.z), std::hypot(x.x, x.y));
+            return ExactField({direct}, x, c.freq)
+                + ReflectionCoefficient(reflection(x) < edge ? sand : basalt, 1, angle)
+                * ExactField({reflected}, x, c.freq);
+        },
+        false, [&](const Vec &x) { return std::abs(reflection(x) - edge) > 200; },
+        [&](bhc::bhcParams<O3D> &params) {
+            SetPositions(params, c);
+            SetBeams(params, 'G', 401, 85, 41, 20, 11000);
+            SetNonReflecting(params, params.Bdry->Top.hs);
+            SetNonReflecting(params, params.Bdry->Bot.hs);
+            std::vector<double> x{-12000, 0, edge, 12000}, y{-12000, 12000};
+            if(alongY) std::swap(x, y);
+            SetBoundary<O3D>(params, top, x, y, [=](double, double) { return zb; });
+            auto setProperties = [](bhc::HSInfo &hs, const Solid &solid) {
+                hs.alphaR = (real)solid.cp;
+                hs.betaR  = (real)solid.cs;
+                hs.alphaI = (real)solid.attenuationP;
+                hs.betaI  = (real)solid.attenuationS;
+                hs.rho    = (real)solid.rho;
+            };
+            auto &boundary   = top ? params.bdinfo->top : params.bdinfo->bot;
+            boundary.type[0] = curvilinear ? 'C' : (O3D ? 'R' : 'L');
+            boundary.type[1] = 'L';
+            if constexpr(O3D) {
+                for(int32_t i = 0; i < params.Angles->beta.n; ++i) {
+                    params.Angles->beta.angles[i] += (real)bearing;
+                }
+                bhc::extsetup_bathymetry(params, boundary.NPts, 2);
+                for(size_t i = 0; i < x.size() * y.size(); ++i) {
+                    double xi = x[i / y.size()], yi = y[i % y.size()];
+                    boundary.bd[i].x        = bhc::vec3(xi, yi, zb);
+                    boundary.bd[i].Province = (alongY ? yi : xi) < edge ? 1 : 2;
+                }
+                setProperties(boundary.BotProv[0], sand);
+                setProperties(boundary.BotProv[1], basalt);
+            } else {
+                for(size_t i = 0; i < x.size(); ++i) {
+                    setProperties(boundary.bd[i].hs, x[i] < edge ? sand : basalt);
+                }
+            }
+            boundary.rangeInKm = false;
+        });
+}
+
 /// Field of a line source which is reflected at a solid halfspace, relative to the field
 /// of its image. This is the sum of plane waves, which are reflected with their own
 /// reflection coefficients. x: distance along the boundary, h: sum of the distances from
@@ -1749,7 +1824,130 @@ template<bool O3D, bool R3D> static void TestAlmostParallelRays()
     }
 }
 
-/// Rays must not end or get stuck before the end of the box
+/// Each path from each source to each receiver has eigenrays: with hat beams, these are
+/// the two rays next to it (four in 3D). They end at the receiver.
+template<bool O3D, bool R3D> static void TestEigenrays(char type)
+{
+    Case c{10, 0, Range(1100, 1500, 5), {88, 178, 182}, {500, 2200}};
+    if(!O3D) c.bearings = {0};
+    const std::vector<double> sourceDepths{1500, 3050};
+    const bool hat = type == 'G' || type == 'g', cartesian = type == 'G' || type == 'B';
+    const double maxAngle = 70, alphaStep = 0.5, betaStep = 5;
+    bhc::bhcParams<O3D> params;
+    bhc::bhcOutputs<O3D, R3D> outputs;
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 1000000000;
+    bool ok           = bhc::setup(init, params, outputs);
+    if(ok) {
+        SetPositions(params, c);
+        extsetup_sz(params, (int32_t)sourceDepths.size());
+        Copy(sourceDepths, params.Pos->Sz);
+        SetBeams(params, type, 281, maxAngle, 73, 36 * betaStep, 11000);
+        params.Beam->RunType[0] = 'E';
+        ok = bhc::run(params, outputs) && bhc::postprocess(params, outputs);
+    }
+
+    // Number of rays for source, bearing, range, depth, top and bottom reflections, down
+    std::map<std::array<int32_t, 7>, int32_t> counts;
+    double distError = 0; // between ray and receiver, relative to the size of the beam
+    const int32_t n  = ok ? outputs.eigen->neigen : 0;
+    ok               = ok && n <= outputs.eigen->memsize && n == outputs.rayinfo->NRays;
+    for(int32_t i = 0; ok && i < n; ++i) {
+        const bhc::EigenHit &hit = outputs.eigen->hits[i];
+        const auto &res          = outputs.rayinfo->results[i];
+        if(res.ray == nullptr || res.Nsteps < 2) {
+            ok = false;
+            break;
+        }
+        const double bearing = c.bearings[hit.itheta] * DegToRad;
+        const Vec receiver{
+            c.ranges[hit.ir] * std::cos(bearing), c.ranges[hit.ir] * std::sin(bearing),
+            c.depths[hit.iz]};
+        auto position = [&](int32_t is) -> Vec {
+            const bhc::rayPt<R3D> &pt = res.ray[is];
+            if constexpr(R3D) {
+                return {pt.x.x, pt.x.y, pt.x.z};
+            } else {
+                return {pt.x.x * std::cos(bearing), pt.x.x * std::sin(bearing), pt.x.y};
+            }
+        };
+        const bhc::rayPt<R3D> &last = res.ray[res.Nsteps - 1];
+        // Distance between the last step and the receiver. With Cartesian beams, the
+        // receiver is between two vertical planes through the ends of the step.
+        const Vec start = position(res.Nsteps - 2);
+        const Vec step  = Add(position(res.Nsteps - 1), -1, start);
+        const Vec d     = Add(receiver, -1, start);
+        double t        = Dot(d, step) / Dot(step, step);
+        if(cartesian) {
+            const Vec stepH{step.x, step.y, 0};
+            const double tH = Dot(d, stepH) / Dot(stepH, stepH);
+            if(!(tH > -0.001 && tH < 1.001)) distError = INFINITY;
+        } else {
+            t = std::min(std::max(t, 0.0), 1.0);
+        }
+        const Vec miss  = Add(d, -t, step);
+        double image    = sourceDepths[hit.isz];
+        const bool down = params.Angles->alpha.angles[hit.ialpha] > 0;
+        bool atBot      = down;
+        for(int32_t j = 0; j < last.NumTopBnc + last.NumBotBnc; ++j) {
+            image = (atBot ? 2 * Depth : 0) - image;
+            atBot = !atBot;
+        }
+        const double range  = c.ranges[hit.ir],
+                     length = std::hypot(range, receiver.z - image);
+        double size         = std::hypot(
+            length * alphaStep * DegToRad, R3D ? range * betaStep * DegToRad : 0);
+        // These have a minimum width
+        if(type == 'B' && !R3D) size = std::max(size, Pi * SoundSpeed / c.freq);
+        distError = std::max(distError, std::sqrt(Dot(miss, miss)) / size);
+        ++counts
+            [{hit.isz, hit.itheta, hit.ir, hit.iz, last.NumTopBnc, last.NumBotBnc, down}];
+    }
+
+    int32_t paths = 0, wrong = 0;
+    for(int32_t isz = 0; isz < (int32_t)sourceDepths.size(); ++isz) {
+        for(int32_t itheta = 0; itheta < (int32_t)c.bearings.size(); ++itheta) {
+            for(int32_t ir = 0; ir < (int32_t)c.ranges.size(); ++ir) {
+                for(int32_t iz = 0; iz < (int32_t)c.depths.size(); ++iz) {
+                    for(int32_t bounces = 0; bounces < 4; ++bounces) {
+                        for(bool down : {false, true}) {
+                            const double source = sourceDepths[isz];
+                            if(bounces == 0 && down != (c.depths[iz] > source)) continue;
+                            double image = source;
+                            bool atBot   = down;
+                            for(int32_t i = 0; i < bounces; ++i) {
+                                image = (atBot ? 2 * Depth : 0) - image;
+                                atBot = !atBot;
+                            }
+                            const double angle = std::atan2(
+                                std::abs(c.depths[iz] - image), c.ranges[ir]);
+                            if(angle / DegToRad > maxAngle - 2) continue;
+                            const int32_t top = (bounces + (down ? 0 : 1)) / 2;
+                            ++paths;
+                            auto it = counts.find(
+                                {isz, itheta, ir, iz, top, bounces - top, down});
+                            const int32_t count = it == counts.end() ? 0 : it->second;
+                            const int32_t next  = R3D ? 4 : 2;
+                            if(hat ? count != next : count < next) { ++wrong; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bhc::finalize(params, outputs);
+    char what[200];
+    std::snprintf(
+        what, sizeof(what),
+        "%d eigenrays, wrong number for %d of %d paths, distance to receiver %.2f beams",
+        n, wrong, paths, distError);
+    Check(
+        // The hat beams of hit receivers extend to the neighboring rays
+        ok && wrong == 0 && distError < (hat ? 1.01 : 4.04),
+        Name<O3D, R3D>("eigenrays", type), what);
+}
+
+/// Rays must not end or get stuck before the end of the box, without any warnings
 template<bool O3D, bool R3D> static void CheckRaysReachEnd(
     const std::string &name, const Setup<O3D> &setup)
 {
@@ -1767,7 +1965,10 @@ template<bool O3D, bool R3D> static void CheckRaysReachEnd(
     std::snprintf(
         what, sizeof(what), "%d of %d lost, up to %d points", lost, count,
         (int)maxPoints);
-    Check(lost == 0 && maxPoints < 4000, Name<O3D, R3D>(name), what);
+    const bool warned = messages.find("BHC_WARN") != std::string::npos;
+    Check(
+        lost == 0 && maxPoints < 4000 && !warned, Name<O3D, R3D>(name),
+        std::string(what) + (warned ? ", warnings" : ""));
 }
 
 template<bool O3D, bool R3D> static void TestRaysReachEnd()
@@ -2059,6 +2260,14 @@ int main()
             TestHalfspace<true, true>(solid, top, false, true);
         }
     }
+    for(bool curvilinear : {false, true}) {
+        TestTwoMaterials<false, false>(false, curvilinear);
+        TestTwoMaterials<false, false>(true, curvilinear);
+        for(bool alongY : {false, true}) {
+            TestTwoMaterials<true, false>(false, curvilinear, alongY);
+            TestTwoMaterials<true, true>(false, curvilinear, alongY);
+        }
+    }
     for(const Solid &solid :
         {Solid{"sand", 1700, 0, 0.5, 0, 1.9},
          Solid{"basalt", 5250, 2500, 0.1, 0.2, 2.7}}) {
@@ -2114,6 +2323,11 @@ int main()
             TestIrregularGrid<true, true>(type);
             TestArrivals<true, true>(type);
         }
+    }
+    for(char type : {'G', 'g', 'B', 'b'}) {
+        TestEigenrays<false, false>(type);
+        TestEigenrays<true, false>(type);
+        TestEigenrays<true, true>(type);
     }
     for(char type : {'G', 'g'}) {
         TestArrivalPaths<false, false>(type);
