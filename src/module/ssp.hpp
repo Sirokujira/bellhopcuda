@@ -171,6 +171,7 @@ public:
             trackallocate(params, "hexahedral SSP grid", ssp->Seg.z, ssp->Nz);
             LIST(SSPFile);
             SSPFile.Read(ssp->Seg.z, ssp->Nz);
+            ResampleProfile(params);
             SegZToZ(params);
 
             AllocateArrays(params);
@@ -196,24 +197,29 @@ public:
         if(ssp->Type == 'A') return;
 
         if(ssp->Type == 'Q' || ssp->Type == 'H') {
-            // The .ssp file overrides the sound speeds here, but not the densities
-            // (nor, for quad, the depths), so the whole profile must be written.
-            // For hexahedral, if the original profile had fewer points than the .ssp
-            // file, the values past its end are NaN, see SegZToZ; don't write those.
-            int32_t n = 1;
-            while(n < ssp->NPts && std::isfinite(ssp->rho[n])) ++n;
+            // The .ssp file overrides the sound speeds here, but not the densities and
+            // attenuations (nor, for quad, the depths), so the whole profile must be
+            // written.
             // Reading the profile stops at the bottom depth. For hexahedral, the grid
-            // may not end there, but these depths are also overridden, so any depths
-            // which give the right number of points will do.
-            real top = ssp->z[0], bot = params.Bdry->Bot.hs.Depth;
-            bool useZ = ssp->Type == 'Q' || ssp->z[n - 1] == bot;
+            // may not end there, so the last point may have to be added or moved.
+            const real bot  = params.Bdry->Bot.hs.Depth;
+            const bool useZ = ssp->Type == 'Q' || ssp->z[ssp->NPts - 1] == bot;
+            int32_t n       = ssp->NPts;
+            if(!useZ) {
+                while(n > 0 && ssp->z[n - 1] > bot - RL(1e-3)) --n;
+            }
             for(int32_t i = 0; i < n; ++i) {
-                real z = ssp->z[i];
-                if(!useZ) z = i == n - 1 ? bot : top + (bot - top) * i / (n - 1);
-                ENVFile << z;
+                ENVFile << ssp->z[i];
                 ENVFile << ssp->alphaR[i] << ssp->betaR[i];
                 ENVFile << ssp->rho[i] << ssp->alphaI[i] << ssp->betaI[i];
                 if(i == 0) ENVFile.write("! Sound speeds overridden by .ssp file");
+                ENVFile << '\n';
+            }
+            if(!useZ) {
+                const ProfileInterp at(ssp, bot);
+                ENVFile << bot;
+                ENVFile << at(ssp->alphaR) << at(ssp->betaR);
+                ENVFile << at(ssp->rho) << at(ssp->alphaI) << at(ssp->betaI);
                 ENVFile << '\n';
             }
         } else {
@@ -398,12 +404,12 @@ public:
             EXTERR("PreprocessSSP: The depths in the SSP must be monotone increasing");
         }
         if(ssp->Type == 'Q' || ssp->Type == 'H') {
-            // For hexahedral, the other properties may be NaN, see SegZToZ
             const size_t n = (size_t)ssp->Nz
                 * (O3D ? (size_t)ssp->Nx * ssp->Ny : (size_t)ssp->Nr);
             for(size_t i = 0; i < n; ++i) CheckSpeed(params, ssp->cMat[i]);
-            for(int32_t i = 0; ssp->Type == 'Q' && i < ssp->NPts; ++i) {
+            for(int32_t i = 0; i < ssp->NPts; ++i) {
                 CheckNotNegative(params, "SSP: rho", ssp->rho[i]);
+                CheckNotNegative(params, "SSP: alphaI", ssp->alphaI[i]);
             }
         } else if(ssp->Type != 'A') {
             for(int32_t i = 0; i < ssp->NPts; ++i) {
@@ -526,12 +532,9 @@ public:
                 }
             }
             SegZToZ(params);
-            // LP: ssp->c and ssp->cz are not well-defined in hexahedral mode, and
-            // if the number of depths is changed (ssp->Nz vs. ssp->NPts), computing
-            // them may read uninitialized data.
-            return;
         }
 
+        // For quad and hexahedral, only the imaginary part (the attenuation) is used
         for(int32_t iz = 0; iz < ssp->NPts; ++iz) {
             ssp->c[iz] = crci(
                 params, ssp->z[iz], ssp->alphaR[iz], ssp->alphaI[iz], ssp->AttenUnit);
@@ -601,6 +604,9 @@ public:
     }
 
 private:
+    struct ReadPoint {
+        real alphaR, betaR, rho, alphaI, betaI;
+    };
     static void SetDefaultPoint(SSPStructure *ssp, int32_t i)
     {
         ssp->alphaR[i] = RL(1500.0);
@@ -622,19 +628,54 @@ private:
         }
         // over-ride the SSP%z values read in from the environmental file with these
         // new values
-        for(int32_t iz = 0; iz < ssp->Nz; ++iz) {
-            ssp->z[iz] = ssp->Seg.z[iz];
-            // LP: These are not well-defined, make sure they're not used
-            ssp->c[iz]  = NAN;
-            ssp->cz[iz] = NAN;
-        }
-        for(int32_t iz = ssp->NPts; iz < ssp->Nz; ++iz) {
-            // LP: These are not well-defined, make sure they're not used
-            ssp->alphaR[iz] = ssp->alphaI[iz] = NAN;
-            ssp->betaR[iz] = ssp->betaI[iz] = NAN;
-            ssp->rho[iz]                    = NAN;
-        }
+        for(int32_t iz = 0; iz < ssp->Nz; ++iz) ssp->z[iz] = ssp->Seg.z[iz];
         ssp->NPts = ssp->Nz;
+    }
+    /**
+     * Linear interpolation of the values in the profile. Outside of its depths, it has
+     * the values of the first or last point.
+     */
+    struct ProfileInterp {
+        ProfileInterp(const SSPStructure *ssp, real z) : i(0), j(0), w(RL(0.0))
+        {
+            while(j < ssp->NPts - 1 && ssp->z[j] < z) i = j++;
+            const real dz = ssp->z[j] - ssp->z[i];
+            if(dz > RL(0.0)) w = bhc::min((z - ssp->z[i]) / dz, RL(1.0));
+        }
+        real operator()(const real *values) const
+        {
+            return (RL(1.0) - w) * values[i] + w * values[j];
+        }
+        int32_t i, j;
+        real w;
+    };
+    /**
+     * For hexahedral: the densities and attenuations are only given in the environmental
+     * file, but its depths may be different from those of the .ssp file.
+     */
+    void ResampleProfile(bhcParams<O3D> &params) const
+    {
+        SSPStructure *ssp = params.ssp;
+        if(ssp->Nz > MaxSSP) return; // Error in SegZToZ
+        std::vector<ReadPoint> points(ssp->Nz);
+        for(int32_t iz = 0; iz < ssp->Nz; ++iz) {
+#ifdef BHC_MATCH_FORTRAN
+            // The Fortran version only replaces the depths of the points
+            const ProfileInterp at(ssp, ssp->z[bhc::min(iz, ssp->NPts - 1)]);
+#else
+            const ProfileInterp at(ssp, ssp->Seg.z[iz]);
+#endif
+            points[iz]
+                = {at(ssp->alphaR), at(ssp->betaR), at(ssp->rho), at(ssp->alphaI),
+                   at(ssp->betaI)};
+        }
+        for(int32_t iz = 0; iz < ssp->Nz; ++iz) {
+            ssp->alphaR[iz] = points[iz].alphaR;
+            ssp->betaR[iz]  = points[iz].betaR;
+            ssp->rho[iz]    = points[iz].rho;
+            ssp->alphaI[iz] = points[iz].alphaI;
+            ssp->betaI[iz]  = points[iz].betaI;
+        }
     }
     void AllocateArrays(bhcParams<O3D> &params) const
     {

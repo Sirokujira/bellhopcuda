@@ -277,6 +277,9 @@ extern BHC_API void extsetup_ssp_quad(bhcParams<false> &params, int32_t NPts, in
  * params.Bdry->Bot.hs.Depth (nominal ocean bottom depth) is equal to
  * ssp->Seg.z[Nz-1].
  *
+ * The densities and attenuations at these depths are params.ssp->rho and .alphaI. The
+ * attenuation is calculated for the sound speeds in .alphaR (1500 m/s by default).
+ *
  * This function sets params.ssp->dirty, but if you change the SSP data later
  * (not immediately after calling this function), you'll need to set the dirty
  * flag each time it is changed.
