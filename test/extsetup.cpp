@@ -27,6 +27,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -137,6 +138,54 @@ static void TestBoundaryExtension()
     Check(
         diff < tolerance, name,
         "same results as with a flat bottom (" + std::to_string(diff) + ")");
+}
+
+/// The densities and attenuations in the environment file may be given at other depths
+/// than the sound speeds in the .ssp file
+static void TestHexahedralDepths()
+{
+    const std::string name = "ssp_hexahedral_depths";
+    auto run               = [](char type, const char *writeRoot) {
+        return Run<true, true>(
+            nullptr,
+            [&](bhc::bhcParams<true> &params) {
+                BaseSetup(params);
+                if(type == 'H') {
+                    bhc::extsetup_ssp_hexahedral(params, 2, 2, 2);
+                    Fill(params.ssp->Seg.x, 2, -20, 40);
+                    Fill(params.ssp->Seg.y, 2, -20, 40);
+                    Fill(params.ssp->Seg.z, 2, 0, 5000);
+                    for(int32_t i = 0; i < 8; ++i) params.ssp->cMat[i] = 1500;
+                    params.ssp->rangeInKm = true;
+                }
+                for(int32_t i = 0; i < 2; ++i) {
+                    params.ssp->alphaI[i] = (real)(i == 0 ? 0.002 : 0.01);
+                    params.ssp->rho[i]    = (real)(i == 0 ? 1 : 1.5);
+                }
+                params.ssp->dirty = true;
+                bhc::HSInfo &hs   = params.Bdry->Bot.hs;
+                hs.bc             = 'A';
+                hs.alphaR         = 1600;
+                hs.betaR = hs.alphaI = hs.betaI = 0;
+                hs.rho                          = 2;
+            },
+            writeRoot);
+    };
+    const double tolerance = sizeof(real) == sizeof(float) ? 1e-2 : 1e-4;
+    Result linear = run('C', nullptr), original = run('H', name.c_str());
+    double diff = Difference(linear, original);
+    Check(diff < tolerance, name, "same as linear (" + std::to_string(diff) + ")");
+
+    // The same sound speeds at more depths, which also end below the bottom
+    std::ofstream file(name + ".ssp");
+    file << "2\n-20 20\n2\n-20 20\n6\n0 500 1000 2500 4900 6000\n";
+    for(int32_t i = 0; i < 6 * 2; ++i) file << "1500 1500\n";
+    file.close();
+    // The rays also stop at these depths, so their steps are different
+    diff = Difference(original, Run<true, true>(name.c_str(), nullptr, nullptr));
+    Check(
+        diff < std::max(tolerance, 1e-3), name,
+        "same results with other depths (" + std::to_string(diff) + ")");
 }
 
 /// The receivers of an irregular grid are pairs of ranges and depths, so the depths which
@@ -730,6 +779,7 @@ int main()
     TestInvalidValues();
     TestBoundaryExtension();
     TestIrregularGrid();
+    TestHexahedralDepths();
     TestRepeatedRuns("REAC");
     TestRepeatedRuns("EECAER");
     TestRunError(true);

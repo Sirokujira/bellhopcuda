@@ -518,11 +518,13 @@ static double FrancoisGarrison(double f, double T, double S, double pH, double D
 /// Attenuation in the water, given as this value in these units, plus the volume
 /// attenuation of the second letter. Together, they must be dbPerKm.
 template<bool O3D, bool R3D> static void TestAttenuation(
-    const std::string &units, double value, double dbPerKm)
+    const std::string &units, double value, double dbPerKm, char sspType = 'C')
 {
     Case c{10000, 1500, Range(500, 500, 16), {0}, Range(500, 500, 9)};
+    std::string name = Name<O3D, R3D>("attenuation") + " " + units;
+    if(sspType != 'C') name += std::string(", sound speed ") + sspType;
     CheckIntensity<O3D, R3D>(
-        Name<O3D, R3D>("attenuation") + " " + units, 0.003, c,
+        name, 0.003, c,
         [&](double r, double z) {
             double d2 = r * r + (z - c.sourceDepth) * (z - c.sourceDepth);
             return std::pow(10, -dbPerKm * std::sqrt(d2) / 1000 / 10) / d2;
@@ -532,6 +534,9 @@ template<bool O3D, bool R3D> static void TestAttenuation(
             SetBeams(params, 'G', 401, 85, 21, 10, 11000);
             SetNonReflecting(params, params.Bdry->Top.hs);
             SetNonReflecting(params, params.Bdry->Bot.hs);
+            if(sspType != 'C') {
+                SetSoundSpeed(params, sspType, [](double) { return SoundSpeed; });
+            }
             params.ssp->AttenUnit[0] = units[0];
             params.ssp->AttenUnit[1] = units[1];
             for(int32_t i = 0; i < params.ssp->NPts; ++i) {
@@ -1862,6 +1867,13 @@ int main()
     TestAttenuation<false, false>("WB", 0, 0.1 / (std::pow(1 - 0.81, 2) + 1.0 / 9));
     TestAttenuation<true, false>("W ", 1 / wavelengths, 1);
     TestAttenuation<true, true>("W ", 1 / wavelengths, 1);
+    for(char ssp : {'N', 'P', 'S', 'Q'}) {
+        TestAttenuation<false, false>("W ", 1 / wavelengths, 1, ssp);
+    }
+    for(char ssp : {'N', 'P', 'S', 'H'}) {
+        TestAttenuation<true, false>("W ", 1 / wavelengths, 1, ssp);
+        TestAttenuation<true, true>("W ", 1 / wavelengths, 1, ssp);
+    }
 
     for(const Solid &solid :
         {Solid{"sand", 1700, 0, 0.5, 0, 1.9}, Solid{"chalk", 2400, 1000, 0.2, 0.5, 2.2},

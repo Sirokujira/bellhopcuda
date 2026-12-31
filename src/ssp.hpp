@@ -195,8 +195,7 @@ HOST_DEVICE inline void Quad(SSP_2D_FN_ARGS)
 
     real c = (RL(1.0) - s1) * c1 + s1 * c2;
 
-    // interpolate the attenuation !!!! This will use the wrong segment if the ssp in the
-    // envil is sampled at different depths
+    // interpolate the attenuation
     s2 = s2 / delta_z; // convert to a proportional depth in the layer
     // volume attenuation is taken from the single c(z) profile
     real cimag = ((RL(1.0) - s2) * ssp->c[iSeg.z] + s2 * ssp->c[iSeg.z + 1]).imag();
@@ -273,10 +272,7 @@ HOST_DEVICE inline void Hexahedral(SSP_3D_FN_ARGS)
 
     real c = c1 + s1 * (c2 - c1); // interpolation in x
 
-    // interpolate the attenuation
-    //!! This will use the wrong segment if the ssp in the envfil
-    //   is sampled at different depths [LP: this uses ssp->z rather than
-    //   ssp->Seg.z]
+    // interpolate the attenuation (z is the same as Seg.z, see SegZToZ)
     s3 /= ssp->z[iSeg.z + 1] - ssp->z[iSeg.z]; // convert s3 to a proportional distance in
                                                // the layer
     // volume attenuation is taken from the single c(z) profile
