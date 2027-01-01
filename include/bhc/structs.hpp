@@ -371,8 +371,8 @@ struct EigenHit {
 };
 
 struct EigenInfo {
-    int32_t neigen;
-    int32_t memsize;
+    int32_t neigen;  // Number of eigenrays found, can be more than memsize
+    int32_t memsize; // Number of eigenrays which there is memory for in hits
     EigenHit *hits;
 };
 

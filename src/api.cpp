@@ -420,9 +420,9 @@ template<bool O3D, bool R3D> bool run(
         module::ModulesList<O3D> modules;
         for(auto *m : modules.list()) m->Validate(params);
         ValidateNumRays(params);
-        for(auto *m : modules.list()) m->Preprocess(params);
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
         FreeOutputs(params, outputs);
+        for(auto *m : modules.list()) m->Preprocess(params);
         mo->Preprocess(params, outputs);
         sw.tock("Preprocess");
 
