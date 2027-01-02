@@ -78,7 +78,8 @@ public:
         trackdeallocate(params, rayinfo->RayMem);
         trackdeallocate(params, rayinfo->WorkRayMem);
         rayinfo->NRays = IsEigenraysRun(params.Beam) || IsAlsoEigenraysRun(params.Beam)
-            ? outputs.eigen->neigen
+            // There may have been more hits than could be recorded
+            ? bhc::min(outputs.eigen->neigen, outputs.eigen->memsize)
             : GetNumJobs<O3D>(params.Pos, params.Angles);
         trackallocate(params, "ray metadata", rayinfo->results, rayinfo->NRays);
         // Clear because will check pointers
@@ -87,20 +88,17 @@ public:
         rayinfo->MaxPointsPerRay = MaxN;
         rayinfo->isCopyMode      = false;
         size_t needtotalsize = (size_t)rayinfo->NRays * (size_t)MaxN * sizeof(rayPt<R3D>);
-        if(GetInternal(params)->usedMemory + needtotalsize
-           <= GetInternal(params)->maxMemory) {
+        if(needtotalsize <= GetMemoryForOutputs(params)) {
             rayinfo->RayMemCapacity = (size_t)rayinfo->NRays * (size_t)MaxN;
         } else if(GetInternal(params)->useRayCopyMode) {
             trackallocate(
                 params, "work rays for copy mode", rayinfo->WorkRayMem,
                 GetInternal(params)->numThreads * MaxN);
-            rayinfo->RayMemCapacity = (GetInternal(params)->maxMemory
-                                       - GetInternal(params)->usedMemory)
-                / sizeof(rayPt<R3D>);
-            rayinfo->isCopyMode = true;
+            rayinfo->RayMemCapacity = GetMemoryForOutputs(params) / sizeof(rayPt<R3D>);
+            rayinfo->isCopyMode     = true;
         } else {
             rayinfo->MaxPointsPerRay = (int32_t)std::min(
-                (GetInternal(params)->maxMemory - GetInternal(params)->usedMemory)
+                GetMemoryForOutputs(params)
                     / ((size_t)rayinfo->NRays * sizeof(rayPt<R3D>)),
                 (size_t)0x7FFFFFFF);
             if(rayinfo->MaxPointsPerRay == 0) {

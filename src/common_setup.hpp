@@ -177,6 +177,19 @@ template<bool O3D, typename T> inline void trackdeallocate(
     ptr = nullptr;
 }
 
+/**
+ * How much memory the results can use, if they use as much as is available. Some of it is
+ * left for the parameters, which the user may want to enlarge for the next run before the
+ * results are freed.
+ */
+template<bool O3D> inline size_t GetMemoryForOutputs(const bhcParams<O3D> &params)
+{
+    size_t maxMemory = GetInternal(params)->maxMemory;
+    size_t limit     = maxMemory - maxMemory / 64;
+    size_t used      = GetInternal(params)->usedMemory;
+    return used < limit ? limit - used : 0;
+}
+
 template<bool O3D, typename T> inline void trackallocate(
     const bhcParams<O3D> &params, const char *description, T *&ptr, size_t n = 1)
 {

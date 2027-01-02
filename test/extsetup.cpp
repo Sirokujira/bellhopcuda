@@ -403,6 +403,66 @@ static void TestRepeatedRuns(const std::string &runTypes)
     bhc::finalize(params, outputs);
 }
 
+/// Arrivals and rays use as much memory as is available, but the parameters can still be
+/// enlarged after this
+static void TestEnlargeAfterRun()
+{
+    for(char runType : std::string("REAaVvC")) {
+        bhc::bhcInit init = GetInit(nullptr);
+        init.maxMemory    = 100000000;
+        init.numThreads   = 1;
+        bhc::bhcParams<true> params;
+        bhc::bhcOutputs<true, true> outputs;
+        bhc::setup(init, params, outputs);
+        BaseSetup(params);
+        bhc::extsetup_rcvrranges(params, 2);
+        Fill(params.Pos->Rr, 2, 3, 3);
+        bhc::extsetup_rcvrdepths(params, 2);
+        Fill(params.Pos->Rz, 2, 500, 2000);
+        params.Beam->RunType[0] = runType;
+        bool ok                 = bhc::run(params, outputs);
+        try {
+            bhc::extsetup_rcvrbearings(params, 90);
+            Fill(params.Pos->theta, 90, 0, 1);
+            bhc::extsetup_rayelevations(params, 3000);
+            Fill(params.Angles->alpha.angles, 3000, -20, 0.01);
+            params.Angles->alpha.inDegrees = true;
+        } catch(const std::exception &) {
+            ok = false;
+        }
+        params.Beam->RunType[0] = 'C';
+        ok                      = ok && bhc::run(params, outputs);
+        Check(
+            ok, "enlarge_after_run",
+            std::string("parameters can be enlarged after run type ") + runType);
+        bhc::finalize(params, outputs);
+    }
+}
+
+/// If not all of the eigenrays fit in memory, the memory is only divided among those
+/// which do, so that these are not cut off
+static void TestManyEigenrays(char runType)
+{
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 100000000;
+    init.numThreads   = 1;
+    bhc::bhcParams<true> params;
+    bhc::bhcOutputs<true, true> outputs;
+    bhc::setup(init, params, outputs);
+    BaseSetup(params);
+    bhc::extsetup_rcvrbearings(params, 40);
+    Fill(params.Pos->theta, 40, 0, 1);
+    params.Beam->RunType[0] = runType;
+    bool ok                 = bhc::run(params, outputs);
+    bool limited            = ok && outputs.eigen->neigen > 10 * outputs.eigen->memsize;
+    bool enough             = ok && outputs.rayinfo->NRays == outputs.eigen->memsize
+        && outputs.rayinfo->MaxPointsPerRay > 20;
+    Check(
+        limited && enough, "many_eigenrays",
+        std::string("memory is used for the recorded ones, run type ") + runType);
+    bhc::finalize(params, outputs);
+}
+
 /// The default boundaries are at the depths of the surface and the bottom, also if the
 /// user has changed these, but boundaries which the user has set up stay as they are
 template<bool O3D, bool R3D> static void TestDepth()
@@ -950,6 +1010,9 @@ int main()
     TestIrregularGrid();
     TestHexahedralDepths();
     TestRepeatedRuns("REAC");
+    TestEnlargeAfterRun();
+    TestManyEigenrays('E');
+    TestManyEigenrays('V');
     for(const char *t = "REAaVvC"; *t; ++t) {
         TestReadout<false, false>(*t, false);
         TestReadout<true, false>(*t, false);

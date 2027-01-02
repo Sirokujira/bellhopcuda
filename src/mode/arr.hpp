@@ -80,8 +80,7 @@ public:
         size_t nSrcs      = (size_t)params.Pos->NSx * params.Pos->NSy * params.Pos->NSz;
         size_t nSrcsRcvrs = nSrcs * params.Pos->Ntheta * params.Pos->NRr
             * params.Pos->NRz_per_range;
-        int64_t remainingMemory = GetInternal(params)->maxMemory
-            - GetInternal(params)->usedMemory;
+        int64_t remainingMemory = (int64_t)GetMemoryForOutputs(params);
         remainingMemory -= nSrcsRcvrs * sizeof(int32_t);
         remainingMemory -= nSrcs * sizeof(int32_t);
         if(IsAlsoEigenraysRun(params.Beam)) { remainingMemory -= remainingMemory / 2; }

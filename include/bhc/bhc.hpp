@@ -86,6 +86,9 @@ extern template BHC_API bool setup<true, true>(
  *    case, the data will be converted to meters (and the flag cleared) when
  *    run() or other API calls are made. So, you may have written the data
  *    originally in kilometers, but it may be in meters now.
+ * 3. If there is not enough memory (see bhcInit::maxMemory), these functions throw an
+ *    exception derived from std::exception. The results of the last run count towards
+ *    this limit until the next run.
  * Also, most arrays must be monotonically increasing along relevant axes (e.g.
  * bathymetry X and Y values must be monotonic but Z values can be arbitrary).
  */
