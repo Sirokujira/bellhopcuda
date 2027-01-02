@@ -155,7 +155,8 @@ bathymetry). This does not have to be relative to the same FileRoot provided at
 setup time.
 - The `readout` function allows you to read results from a past run (ray file,
 TL / shade file, or arrivals) into memory, so your host program can display or
-manipulate these results.
+manipulate these results. This works for every run type; for eigenrays, the file
+only contains the rays, not which receivers they belong to.
 
 ### How do I report bugs?
 

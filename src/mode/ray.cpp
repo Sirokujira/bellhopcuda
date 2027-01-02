@@ -207,7 +207,8 @@ template<bool O3D, bool R3D> void ReadOutRay(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs, const char *FileRoot)
 {
     RayInfo<O3D, R3D> *rayinfo = outputs.rayinfo;
-    if(!IsRayRun(params.Beam) && !IsEigenraysRun(params.Beam)) {
+    if(!IsRayRun(params.Beam) && !IsEigenraysRun(params.Beam)
+       && !IsAlsoEigenraysRun(params.Beam)) {
         EXTERR("ReadOutRay not in ray trace or eigenrays mode");
     }
     LDIFile RAYFile(GetInternal(params), std::string(FileRoot) + ".ray");

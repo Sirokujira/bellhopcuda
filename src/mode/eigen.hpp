@@ -82,6 +82,17 @@ public:
         raymode.Writeout(params, outputs);
     }
 
+    virtual void Readout(
+        bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs,
+        const char *FileRoot) const override
+    {
+        // The file only contains the rays, not which receivers they belong to
+        trackdeallocate(params, outputs.eigen->hits);
+        outputs.eigen->neigen  = 0;
+        outputs.eigen->memsize = 0;
+        ReadOutRay<O3D, R3D>(params, outputs, FileRoot);
+    }
+
     virtual void Finalize(
         bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs) const override
     {

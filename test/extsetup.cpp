@@ -220,6 +220,122 @@ static void TestIrregularGrid()
         "same results from the environment file (" + std::to_string(diff) + ")");
 }
 
+static std::string ReadFile(const std::string &name)
+{
+    std::ifstream f(name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
+/// The results are the same after they are read from the files. The files which are
+/// written after this are not compared for text, because the arrivals and the rays in
+/// Nx2D are rounded.
+template<bool O3D, bool R3D> static void TestReadout(char runType, bool irregular)
+{
+    const std::string name = std::string("readout_")
+        + (R3D       ? "3d_"
+               : O3D ? "nx2d_"
+                     : "")
+        + runType + (runType >= 'a' ? "_binary" : "") + (irregular ? "_irregular" : "");
+    const bool isRay = runType == 'R' || runType == 'E' || runType == 'V'
+        || runType == 'v';
+    const bool isArr = runType == 'A' || runType == 'a' || runType == 'V'
+        || runType == 'v';
+    const real freq = (real)50.1; // Not the same in single precision
+
+    auto collect = [&](const bhc::bhcParams<O3D> &params,
+                       const bhc::bhcOutputs<O3D, R3D> &outputs) {
+        std::vector<double> res;
+        if(isRay) {
+            // Not all of the rays may have been traced
+            for(int32_t i = 0; i < outputs.rayinfo->NRays; ++i) {
+                const bhc::RayResult<O3D, R3D> &ray = outputs.rayinfo->results[i];
+                if(ray.ray == nullptr) continue;
+                res.push_back(ray.SrcDeclAngle);
+                res.push_back(ray.Nsteps);
+                for(int32_t is = 0; is < ray.Nsteps; ++is) {
+                    res.push_back(ray.ray[is].x.x);
+                    res.push_back(ray.ray[is].x.y);
+                }
+            }
+        }
+        const bhc::Position *Pos = params.Pos;
+        size_t n = isArr || !isRay ? (size_t)Pos->NSx * Pos->NSy * Pos->NSz * Pos->Ntheta
+                * Pos->NRz_per_range * Pos->NRr
+                                   : 0;
+        for(size_t i = 0; i < n; ++i) {
+            if(!isArr) {
+                res.push_back(outputs.uAllSources[i].real());
+                res.push_back(outputs.uAllSources[i].imag());
+                continue;
+            }
+            const bhc::ArrInfo *arrinfo = outputs.arrinfo;
+            res.push_back(arrinfo->NArr[i]);
+            for(int32_t j = 0; j < arrinfo->NArr[i]; ++j) {
+                const bhc::Arrival &arr = arrinfo->Arr[i * arrinfo->MaxNArr + j];
+                res.push_back(arr.a);
+                res.push_back(arr.Phase);
+                res.push_back(arr.delay.real());
+                res.push_back(arr.RcvrDeclAngle);
+                res.push_back(arr.NBotBnc);
+            }
+        }
+        return res;
+    };
+
+    bhc::bhcInit init = GetInit(nullptr);
+    init.maxMemory    = 100000000;
+    bhc::bhcParams<O3D> params, loaded;
+    bhc::bhcOutputs<O3D, R3D> outputs, loadedOutputs;
+    auto setup = [&](bhc::bhcParams<O3D> &p, bhc::bhcOutputs<O3D, R3D> &o) {
+        bool ok = bhc::setup(init, p, o);
+        BaseSetup(p);
+        bhc::extsetup_rcvrranges(p, 3);
+        Fill(p.Pos->Rr, 3, 3, 2);
+        bhc::extsetup_rcvrdepths(p, 3);
+        Fill(p.Pos->Rz, 3, 500, 1500);
+        p.Beam->RunType[0] = runType;
+        if(irregular) p.Beam->RunType[4] = 'I';
+        p.freqinfo->freq0 = freq;
+        return ok;
+    };
+    bool ok = setup(params, outputs) && setup(loaded, loadedOutputs)
+        && bhc::run(params, outputs) && bhc::writeout(params, outputs, name.c_str());
+    Check(ok, name, "write the results");
+    if(ok) {
+        const std::vector<double> expected = collect(params, outputs);
+        ok = bhc::readout(loaded, loadedOutputs, name.c_str());
+        Check(ok, name, "read the results");
+        const std::vector<double> res = ok ? collect(loaded, loadedOutputs)
+                                           : std::vector<double>();
+        bool same                     = res.size() == expected.size() && res.size() > 5;
+        for(size_t i = 0; same && i < res.size(); ++i) {
+            // Coordinates close to 0 are rounded on the scale of the others
+            same = std::abs(res[i] - expected[i])
+                <= 1e-6 * std::abs(expected[i]) + (isRay ? 1e-2 : 1e-9);
+        }
+        Check(same, name, "same results after reading them");
+        Check(loaded.freqinfo->freq0 == freq, name, "same frequency");
+        const std::string again = name + "_again";
+        ok = ok && bhc::writeout(loaded, loadedOutputs, again.c_str());
+        for(const char *ext : {".ray", ".arr", ".shd"}) {
+            if((ext[1] == 'r' && !isRay) || (ext[1] == 'a' && !isArr)
+               || (ext[1] == 's' && (isRay || isArr))) {
+                continue;
+            }
+            const std::string first = ReadFile(name + ext);
+            Check(
+                ok && !first.empty() && ReadFile(again + ext).size() == first.size(),
+                name, std::string("writes a ") + ext + " file of the same size");
+        }
+        ok = ok && bhc::run(loaded, loadedOutputs);
+        Check(
+            ok && collect(loaded, loadedOutputs) == expected, name,
+            "same results when running again");
+    }
+    bhc::finalize(params, outputs);
+    bhc::finalize(loaded, loadedOutputs);
+}
+
 /// Everything which should not depend on previous runs
 static std::vector<double> GetResults(
     const bhc::bhcParams<false> &params, const bhc::bhcOutputs<false, false> &outputs)
@@ -834,6 +950,12 @@ int main()
     TestIrregularGrid();
     TestHexahedralDepths();
     TestRepeatedRuns("REAC");
+    for(const char *t = "REAaVvC"; *t; ++t) {
+        TestReadout<false, false>(*t, false);
+        TestReadout<true, false>(*t, false);
+        TestReadout<true, true>(*t, false);
+        if(*t != 'R') TestReadout<false, false>(*t, true);
+    }
     TestRepeatedRuns("EECAER");
     TestRunError(true);
     TestRunError(false);
