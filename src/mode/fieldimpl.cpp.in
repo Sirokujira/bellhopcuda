@@ -43,11 +43,7 @@ template<> void FieldModesWorker<GENCFG, @BHCGENO3D@, @BHCGENR3D@>(
         GetInternal(params)->completedRayCount++;
     }
 
-    if(--GetInternal(params)->activeThreadCount == 0) {
-        if(GetInternal(params)->completedCallback != nullptr) {
-            GetInternal(params)->completedCallback();
-        }
-    }
+    GetInternal(params)->FinishThread();
 }
 
 template<> void RunFieldModesImpl<GENCFG, @BHCGENO3D@, @BHCGENR3D@>(

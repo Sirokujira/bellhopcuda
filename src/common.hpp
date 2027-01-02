@@ -455,6 +455,22 @@ struct bhcInternal {
           defaultBdryDepth{RL(0.0), RL(0.0)}, totalJobs(1), activeThreadCount(0),
           completedRayCount(0)
     {}
+
+    /// Must be the last thing each worker thread does: once all of them have called this,
+    /// another thread may free everything, including this struct.
+    void FinishThread()
+    {
+        void (*callback)() = completedCallback;
+        if(--activeThreadCount == 0 && callback != nullptr) callback();
+    }
+
+    /// If a run is still going on in the background, wait until it is finished.
+    void WaitForThreads() const
+    {
+        while(activeThreadCount > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
 };
 
 template<bool O3D> inline bhcInternal *GetInternal(const bhcParams<O3D> &params)

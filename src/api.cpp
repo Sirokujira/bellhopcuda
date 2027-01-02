@@ -414,6 +414,7 @@ template<bool O3D, bool R3D> bool run(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
     try {
+        GetInternal(params)->WaitForThreads();
         Stopwatch sw(GetInternal(params));
 
         sw.tick();
@@ -464,6 +465,7 @@ template<bool O3D, bool R3D> bool postprocess(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
     try {
+        GetInternal(params)->WaitForThreads();
         if(!GetInternal(params)->blocking) {
             CheckReportErrors(GetInternal(params), &GetInternal(params)->errState);
         }
@@ -535,6 +537,7 @@ template<bool O3D, bool R3D> bool readout(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs, const char *FileRoot)
 {
     try {
+        GetInternal(params)->WaitForThreads();
         if(FileRoot == nullptr) { FileRoot = GetInternal(params)->FileRoot.c_str(); }
         std::unique_ptr<mode::ModeModule<O3D, R3D>> mo(GetMode<O3D, R3D>(params));
         FreeOutputs(params, outputs);
@@ -571,6 +574,7 @@ template BHC_API bool readout<true, true>(
 template<bool O3D, bool R3D> void finalize(
     bhcParams<O3D> &params, bhcOutputs<O3D, R3D> &outputs)
 {
+    GetInternal(params)->WaitForThreads();
     // The modules can only be used if setup() got as far as allocating all the structs.
     // This is the last one.
     if(outputs.arrinfo != nullptr) {

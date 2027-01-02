@@ -34,7 +34,7 @@ void OutputCallback(const char *message)
 void PrtCallback(const char *message) { std::cout << message << std::flush; }
 
 // Detect when the threads all complete control.
-std::atomic<bool> going;
+std::atomic<bool> going(false);
 void CompletedCallback()
 {
     std::cout << "CompletedCallback called.\n" << std::flush;
@@ -119,10 +119,9 @@ int main()
 
     bhc::echo(params);
 
-    bhc::run(params, outputs);
-
     std::cout << "Starting the ray calculation\n" << std::flush;
-    going = true;
+    going = true; // Before run(), as it may complete at any time after this
+    if(!bhc::run(params, outputs)) return 1;
     while(going) {
         std::cout << "   " << bhc::get_percent_progress(params) << "% done\n "
                   << std::flush;
@@ -136,8 +135,8 @@ int main()
     std::cout << "\n\nStarting the transmission loss calculation\n" << std::flush;
     strcpy(params.Beam->RunType, "CG   3");
 
-    bhc::run(params, outputs);
     going = true;
+    if(!bhc::run(params, outputs)) return 1;
     while(going) {
         std::cout << "   " << bhc::get_percent_progress(params) << "% done\n "
                   << std::flush;

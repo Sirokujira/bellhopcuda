@@ -139,11 +139,7 @@ template<bool O3D, bool R3D> void RayModeWorker(
         GetInternal(params)->completedRayCount++;
     }
 
-    if(--GetInternal(params)->activeThreadCount == 0) {
-        if(GetInternal(params)->completedCallback != nullptr) {
-            GetInternal(params)->completedCallback();
-        }
-    }
+    GetInternal(params)->FinishThread();
 }
 
 #if BHC_ENABLE_2D
