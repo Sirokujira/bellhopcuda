@@ -68,6 +68,7 @@ public:
         outputs.rayinfo->RayMemPoints    = 0;
         outputs.rayinfo->MaxPointsPerRay = 0;
         outputs.rayinfo->NRays           = 0;
+        outputs.rayinfo->isCopyMode      = false;
     }
 
     virtual void Preprocess(

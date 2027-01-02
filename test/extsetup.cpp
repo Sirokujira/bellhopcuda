@@ -24,6 +24,7 @@ this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -461,6 +462,67 @@ static void TestManyEigenrays(char runType)
         limited && enough, "many_eigenrays",
         std::string("memory is used for the recorded ones, run type ") + runType);
     bhc::finalize(params, outputs);
+}
+
+static std::atomic<int> completedCalls;
+
+/// The results of a run in the background are the same, no matter if the user waits for
+/// the callback or not. Calls which free the results wait for the run.
+static void TestBackground()
+{
+    for(char runType : std::string("REAC")) {
+        bhc::bhcInit init      = GetInit(nullptr);
+        init.maxMemory         = 100000000;
+        init.completedCallback = []() { ++completedCalls; };
+        bhc::bhcParams<false> params;
+        bhc::bhcOutputs<false, false> outputs;
+        bhc::setup(init, params, outputs);
+        BaseSetup(params);
+        params.Beam->RunType[0] = runType;
+        auto results            = [&]() {
+            std::vector<double> res = GetResults(params, outputs);
+            // The order of the eigenrays depends on the threads, as does rounding
+            if(runType == 'E') std::sort(res.begin(), res.end());
+            if(runType == 'A') res.assign(1, outputs.arrinfo->NArr[0]);
+            return res;
+        };
+        auto same = [](const std::vector<double> &a, const std::vector<double> &b) {
+            double max = 0, diff = a.size() == b.size() ? 0 : 1e100;
+            for(size_t i = 0; i < a.size() && i < b.size(); ++i) {
+                max  = std::max(max, std::abs(a[i]));
+                diff = std::max(diff, std::abs(a[i] - b[i]));
+            }
+            return max > 0 && diff <= 1e-4 * max;
+        };
+        bool ok                       = bhc::run(params, outputs);
+        std::vector<double> expected  = results();
+        const std::string description = std::string(", run type ") + runType;
+
+        bhc::extsetup_blocking(params, false);
+        completedCalls = 0;
+        ok             = ok && bhc::run(params, outputs);
+        while(ok && completedCalls == 0) std::this_thread::yield();
+        ok = ok && bhc::get_percent_progress(params) == 100
+            && bhc::postprocess(params, outputs);
+        Check(
+            ok && completedCalls == 1 && same(results(), expected), "background",
+            "same results after the callback" + description);
+
+        ok = ok && bhc::run(params, outputs) && bhc::postprocess(params, outputs);
+        Check(
+            ok && same(results(), expected), "background",
+            "same results if postprocess waits" + description);
+
+        ok = ok && bhc::run(params, outputs) && bhc::run(params, outputs)
+            && bhc::postprocess(params, outputs);
+        Check(
+            ok && same(results(), expected), "background",
+            "same results if the next run waits" + description);
+
+        ok = ok && bhc::run(params, outputs);
+        bhc::finalize(params, outputs);
+        Check(ok, "background", "finalize waits" + description);
+    }
 }
 
 /// The default boundaries are at the depths of the surface and the bottom, also if the
@@ -1011,6 +1073,7 @@ int main()
     TestHexahedralDepths();
     TestRepeatedRuns("REAC");
     TestEnlargeAfterRun();
+    TestBackground();
     TestManyEigenrays('E');
     TestManyEigenrays('V');
     for(const char *t = "REAaVvC"; *t; ++t) {

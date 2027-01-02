@@ -294,7 +294,14 @@ extern BHC_API void extsetup_ssp_hexahedral(
     bhcParams<true> &params, int32_t Nx, int32_t Ny, int32_t Nz);
 
 /**
- * Request background execution of the calculations.
+ * Request background execution of the calculations. If blocking is false, run() returns
+ * while the calculation is still going on. Until it has finished, params and outputs must
+ * stay where they are in memory, and only get_percent_progress(), postprocess(), run(),
+ * readout(), and finalize() may be used; all of these except the first wait for the
+ * calculation to finish. To be notified of this, see bhcInit::completedCallback. If run()
+ * returns false, nothing was started and the callback may not be called.
+ *
+ * In bellhopcuda, only ray runs are done in the background.
  */
 template<bool O3D> void extsetup_blocking(bhcParams<O3D> &params, const bool &blocking);
 extern template BHC_API void extsetup_blocking<true>(
@@ -339,6 +346,7 @@ extern template BHC_API bool run<true, true>(
  * Postprocess the computation.
  * Only needed if the run is done in the background, e.g.,
  *   if you call bhc::extsetup_blocking(params, false)
+ * Waits for the run to finish if it is still going on.
  * Errors which occurred during the background run are also reported here.
  *
  * returns: false if an error occurred, true if no errors.

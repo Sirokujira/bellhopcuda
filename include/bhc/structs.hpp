@@ -554,7 +554,8 @@ struct bhcInit {
     void (*outputCallback)(const char *message) = nullptr;
 
     /// Called after all the threads have completed.
-    /// Probably only useful in non-blocking mode.
+    /// Probably only useful in non-blocking mode. This may be called in another thread,
+    /// and before run() returns. Don't call finalize() from it.
     void (*completedCallback)() = nullptr;
 };
 

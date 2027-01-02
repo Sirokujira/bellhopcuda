@@ -52,6 +52,9 @@ template<> void RunFieldModesImpl<GENCFG, @BHCGENO3D@, @BHCGENR3D@>(
     bhcParams<@BHCGENO3D@> &params,
     bhcOutputs<@BHCGENO3D@, @BHCGENR3D@> &outputs)
 {
+    int32_t numJobs = GetNumJobs<@BHCGENO3D@>(params.Pos, params.Angles);
+    GetInternal(params)->totalJobs         = numJobs;
+    GetInternal(params)->completedRayCount = 0;
     ErrState *errState;
     checkCudaErrors(cudaMallocManaged(&errState, sizeof(ErrState)));
     ResetErrState(errState);
@@ -59,8 +62,21 @@ template<> void RunFieldModesImpl<GENCFG, @BHCGENO3D@, @BHCGENR3D@>(
         <<<GetInternal(params)->d_multiprocs, NUM_THREADS>>>(params, outputs, errState);
     syncAndCheckKernelErrors("FieldModesKernel<@BHCGENRUN@, @BHCGENINFL@, @BHCGENSSP@, "
                              "@BHCGENO3D@, @BHCGENR3D@>");
-    CheckReportErrors(GetInternal(params), errState);
+    ErrState &result = GetInternal(params)->errState;
+    result.error     = errState->error.load();
+    result.warning   = errState->warning.load();
+    result.errCount  = errState->errCount.load();
+    result.warnCount = errState->warnCount.load();
     checkCudaErrors(cudaFree(errState));
+    // This always waits for the GPU, also if the run should be in the background. Act
+    // like one thread which has finished.
+    GetInternal(params)->completedRayCount = numJobs;
+    GetInternal(params)->activeThreadCount = 1;
+    GetInternal(params)->FinishThread();
+    // Otherwise, this is done in postprocess()
+    if(GetInternal(params)->blocking) {
+        CheckReportErrors(GetInternal(params), &result);
+    }
 }
 
 }} // namespace bhc::mode
